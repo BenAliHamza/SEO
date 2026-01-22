@@ -1,6 +1,6 @@
 #!/bin/bash
 
-DIR="./frontend/src/app"
+DIR="./backend/app"
 OUT="./all-files-content.txt"
 
 > "$OUT"

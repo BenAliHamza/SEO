@@ -111,13 +111,14 @@ class JobResultResponse(BaseModel):
 # -----------------------------
 # Benchmarking (10 runs, mean/std, scalability)
 # -----------------------------
-BenchmarkMode = Literal["mono", "multi", "both"]
+BenchmarkMode = Literal["mono", "multi", "process", "both", "all"]
 
 
 class BenchmarkRequest(BaseModel):
     dataset_id: str
     runs: int = Field(default=10, ge=1)
     thread_counts: List[int] = Field(default_factory=lambda: [1, 2, 4, 8])
+    process_counts: List[int] = Field(default_factory=lambda: [1, 2, 4, 8])
     mode: BenchmarkMode = "both"
 
 
@@ -128,30 +129,49 @@ class BenchmarkStats(BaseModel):
 
 
 class BarChartData(BaseModel):
-    labels: List[str] = Field(default_factory=list)  # e.g. ["mono", "multi(4)"]
+    labels: List[str] = Field(default_factory=list)
     means_ms: List[float] = Field(default_factory=list)
     stds_ms: List[float] = Field(default_factory=list)
 
 
 class LineChartData(BaseModel):
-    thread_counts: List[int] = Field(default_factory=list)  # e.g. [1,2,4,8]
+    thread_counts: List[int] = Field(default_factory=list)
     means_ms: List[float] = Field(default_factory=list)
     stds_ms: List[float] = Field(default_factory=list)
 
 
 class BenchmarkResponse(BaseModel):
-    """
-    raw:
-      - mono: one entry
-      - multi: one entry per thread_count (keyed by thread count int)
-    plot-ready:
-      - bar: mono vs chosen multi
-      - line: scalability for multi (threads vs time)
-    """
     model_config = ConfigDict(extra="forbid")
 
     mode: BenchmarkMode
     mono: Optional[BenchmarkStats] = None
+
     multi_by_threads: Dict[int, BenchmarkStats] = Field(default_factory=dict)
+    process_by_workers: Dict[int, BenchmarkStats] = Field(default_factory=dict)
+
     bar_chart: BarChartData = Field(default_factory=BarChartData)
     line_chart: LineChartData = Field(default_factory=LineChartData)
+    process_line_chart: LineChartData = Field(default_factory=LineChartData)
+
+
+# -----------------------------
+# Race condition demo (buggy vs fixed)
+# -----------------------------
+class RaceDemoRequest(BaseModel):
+    thread_count: int = Field(..., ge=1)
+    iterations: int = Field(..., ge=1)
+    yield_every: int = Field(default=1024, ge=0)
+
+
+class RaceDemoCaseResult(BaseModel):
+    value: int
+    timing_ms: int = Field(..., ge=0)
+
+
+class RaceDemoResponse(BaseModel):
+    thread_count: int
+    iterations: int
+    yield_every: int
+    expected: int
+    buggy: RaceDemoCaseResult
+    fixed: RaceDemoCaseResult

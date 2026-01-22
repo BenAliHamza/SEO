@@ -1,2567 +1,1581 @@
-===== FILE: ./frontend/src/app/core/api.service.ts =====
-import { Injectable } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
-import { Observable } from 'rxjs';
+===== FILE: ./backend/app/server.py =====
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
-import { environment } from '../../environments/environment';
-import {
-  AnalyzeMonoRequest,
-  AnalyzeMultiRequest,
-  BenchmarkRequest,
-  BenchmarkResponse,
-  DatasetCreateRequest,
-  DatasetCreateResponse,
-  JobResultResponse,
-  JobStartResponse,
-  JobStatusResponse,
-} from './api.types';
-
-@Injectable({ providedIn: 'root' })
-export class ApiService {
-  private readonly baseUrl = environment.apiBaseUrl;
-
-  constructor(private readonly http: HttpClient) {}
-
-  createDataset(payload: DatasetCreateRequest): Observable<DatasetCreateResponse> {
-    return this.http.post<DatasetCreateResponse>(`${this.baseUrl}/api/datasets`, payload);
-  }
-
-  startMono(payload: AnalyzeMonoRequest): Observable<JobStartResponse> {
-    return this.http.post<JobStartResponse>(`${this.baseUrl}/api/analyze/mono`, payload);
-  }
-
-  startMulti(payload: AnalyzeMultiRequest): Observable<JobStartResponse> {
-    return this.http.post<JobStartResponse>(`${this.baseUrl}/api/analyze/multi`, payload);
-  }
-
-  getJobStatus(jobId: string): Observable<JobStatusResponse> {
-    return this.http.get<JobStatusResponse>(`${this.baseUrl}/api/jobs/${jobId}/status`);
-  }
-
-  getJobResult(jobId: string): Observable<JobResultResponse> {
-    return this.http.get<JobResultResponse>(`${this.baseUrl}/api/jobs/${jobId}/result`);
-  }
+from backend.app.api.routes import router as api_router
 
 
-  runBenchmark(req: BenchmarkRequest): Observable<BenchmarkResponse> {
-  return this.http.post<BenchmarkResponse>(`${this.baseUrl}/api/benchmark`, req);
-}
+def create_app() -> FastAPI:
+    app = FastAPI(title="Exam Project API", version="0.1.0")
 
-}
+    # CORS for Angular dev server
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[
+            "http://localhost:4200",
+            "http://127.0.0.1:4200",
+        ],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
-
-===== FILE: ./frontend/src/app/core/api.types.ts =====
-export type JobState = 'queued' | 'running' | 'done' | 'error';
-
-export interface DatasetCreateRequest {
-  seed: number;
-  files_count: number;
-  lines_per_file: number;
-  error_rate: number; // 0..1
-  endpoints_pool: string[];
-  users_count: number;
-}
-
-export interface DatasetCreateResponse {
-  dataset_id: string;
-  files_count: number;
-  lines_per_file: number;
-  total_lines: number;
-  path: string;
-}
-
-export interface AnalyzeMonoRequest {
-  dataset_id: string;
-}
-
-export interface AnalyzeMultiRequest {
-  dataset_id: string;
-  thread_count: number;
-}
-
-export interface JobStartResponse {
-  job_id: string;
-}
-
-export interface JobStatusResponse {
-  state: JobState;
-  progress_percent: number; // 0..100
-
-  processed_lines: number;
-  // matches backend: total_lines_estimate
-  total_lines: number;
-
-  processed_files: number;
-  total_files: number;
-
-  started_at: string | null;
-  elapsed_ms: number;
-  error_message: string | null;
-}
-
-export interface NamedCount {
-  name: string;
-  count: number;
-}
-
-export interface AnalyzerReport {
-  total_lines: number;
-  total_errors: number;
-  error_rate: number;
-
-  top_5_endpoints_by_count: NamedCount[];
-  top_5_users_by_count: NamedCount[];
-
-  latency_min_ms: number;
-  latency_avg_ms: number;
-  latency_p95_ms: number;
-}
-
-export interface ResourceSample {
-  t_ms: number;
-  cpu_percent: number;
-  rss_mb: number;
-}
-
-export interface JobResultResponse {
-  timing_ms: number;
-  resource_samples: ResourceSample[];
-  report: AnalyzerReport;
-}
-
-export type BenchmarkMode = 'mono' | 'multi' | 'both';
-
-export interface BenchmarkRequest {
-  dataset_id: string;
-  runs?: number;
-  thread_counts: number[];
-  mode: BenchmarkMode;
-}
-
-export interface BenchmarkStats {
-  mean_ms: number;
-  std_ms: number;
-  runs_ms: number[];
-}
-
-export interface BarChartData {
-  labels: string[];
-  means_ms: number[];
-  stds_ms: number[];
-}
-
-export interface LineChartData {
-  thread_counts: number[];
-  means_ms: number[];
-  stds_ms: number[];
-}
-
-export interface BenchmarkResponse {
-  mode: BenchmarkMode;
-  mono?: BenchmarkStats | null;
-  // backend returns JSON object keys as strings ("1","2","4"...)
-  multi_by_threads: Record<string, BenchmarkStats>;
-  bar_chart: BarChartData;
-  line_chart: LineChartData;
-}
+    app.include_router(api_router)
+    return app
 
 
-===== FILE: ./frontend/src/app/app.routes.ts =====
-import { Routes } from '@angular/router';
-
-export const routes: Routes = [];
+app = create_app()
 
 
-===== FILE: ./frontend/src/app/app.ts =====
-// ===== FILE: ./frontend/src/app/app.ts =====
-import {
-  ChangeDetectionStrategy,
-  Component,
-  DestroyRef,
-  computed,
-  effect,
-  inject,
-  signal,
-} from '@angular/core';
-import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
-import { timer } from 'rxjs';
-import { exhaustMap } from 'rxjs/operators';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+===== FILE: ./backend/app/core/config.py =====
+from pathlib import Path
 
-import { ApiService } from './core/api.service';
-import type {
-  DatasetCreateRequest,
-  DatasetCreateResponse,
-  JobResultResponse,
-  JobStatusResponse,
-  BenchmarkRequest,
-  BenchmarkResponse,
-  BenchmarkMode,
-  BenchmarkStats,
-} from './core/api.types';
+# Project root = .../examen
+PROJECT_ROOT: Path = Path(__file__).resolve().parents[3]
 
-interface PanelSignals {
-  title: string;
+# Data directory = .../examen/data
+DATA_DIR: Path = PROJECT_ROOT / "data"
 
-  jobId: ReturnType<typeof signal<string | null>>;
-  status: ReturnType<typeof signal<JobStatusResponse | null>>;
-  result: ReturnType<typeof signal<JobResultResponse | null>>;
-  error: ReturnType<typeof signal<string | null>>;
 
-  isPolling: ReturnType<typeof signal<boolean>>;
-  stopPolling: () => void;
-}
+===== FILE: ./backend/app/core/__init__.py =====
 
-type BenchmarkBar = {
-  label: string;
-  mean: number;
-  std: number;
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-  errTopY: number;
-  errBottomY: number;
-};
 
-type BenchmarkRow = {
-  threads: number;
-  mean: number;
-  std: number;
-  runs: number[];
-};
+===== FILE: ./backend/app/__init__.py =====
 
-type DatasetPresetKey = 'small' | 'medium' | 'large';
 
-type DatasetPreset = Readonly<{
-  key: DatasetPresetKey;
-  label: string;
-  files_count: number;
-  lines_per_file: number;
-  error_rate: number;
-  users_count: number;
-}>;
+===== FILE: ./backend/app/utils/__init__.py =====
 
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null;
-}
 
-@Component({
-  selector: 'app-root',
-  imports: [ReactiveFormsModule],
-  templateUrl: './app.html',
-  styleUrl: './app.scss',
-  changeDetection: ChangeDetectionStrategy.OnPush,
-})
-export class App {
-  private readonly api = inject(ApiService);
-  private readonly destroyRef = inject(DestroyRef);
+===== FILE: ./backend/app/utils/timing.py =====
+from __future__ import annotations
 
-  // Faster polling helps multi-thread runs show visible progress before finishing.
-  private readonly pollMs = 150;
+import time
+from dataclasses import dataclass
 
-  // Dataset presets (UI helper)
-  readonly datasetPresets: readonly DatasetPreset[] = [
-    { key: 'small', label: 'Small', files_count: 8, lines_per_file: 30_000, error_rate: 0.05, users_count: 2_000 },
-    { key: 'medium', label: 'Medium', files_count: 16, lines_per_file: 60_000, error_rate: 0.05, users_count: 5_000 },
-    { key: 'large', label: 'Large', files_count: 24, lines_per_file: 90_000, error_rate: 0.05, users_count: 10_000 },
-  ] as const;
 
-  // --------- Forms (Reactive) ----------
-  readonly datasetForm = new FormGroup({
-    seed: new FormControl(123, { nonNullable: true, validators: [Validators.required] }),
-    files_count: new FormControl(10, {
-      nonNullable: true,
-      validators: [Validators.required, Validators.min(1)],
-    }),
-    lines_per_file: new FormControl(50_000, {
-      nonNullable: true,
-      validators: [Validators.required, Validators.min(1)],
-    }),
-    error_rate: new FormControl(0.05, {
-      nonNullable: true,
-      validators: [Validators.required, Validators.min(0), Validators.max(1)],
-    }),
-    users_count: new FormControl(2000, {
-      nonNullable: true,
-      validators: [Validators.required, Validators.min(1)],
-    }),
-    endpoints_text: new FormControl(['/api/login', '/api/logout', '/api/items', '/api/items/42'].join('\n'), {
-      nonNullable: true,
-      validators: [Validators.required],
-    }),
-  });
+@dataclass(frozen=True)
+class TimingResult:
+    elapsed_ms: int
 
-  readonly runForm = new FormGroup({
-    dataset_id: new FormControl('', { nonNullable: true, validators: [Validators.required] }),
-    thread_count: new FormControl(4, { nonNullable: true, validators: [Validators.required, Validators.min(1)] }),
-  });
 
-  // Benchmark form (sync call to /api/benchmark)
-  readonly benchmarkForm = new FormGroup({
-    dataset_id: new FormControl('', { nonNullable: true, validators: [Validators.required] }),
-    runs: new FormControl(10, { nonNullable: true, validators: [Validators.required, Validators.min(1)] }),
-    mode: new FormControl<BenchmarkMode>('both', { nonNullable: true, validators: [Validators.required] }),
-    thread_counts_text: new FormControl('1\n2\n4\n8', { nonNullable: true, validators: [Validators.required] }),
-  });
+class Stopwatch:
+    """
+    Simple monotonic stopwatch using perf_counter.
+    """
+    def __init__(self) -> None:
+        self._t0: float | None = None
 
-  // --------- State (Signals) ----------
-  readonly dataset = signal<DatasetCreateResponse | null>(null);
+    def start(self) -> None:
+        self._t0 = time.perf_counter()
 
-  // Panels
-  readonly mono = this.createPanel('Mono-thread');
-  readonly multi = this.createPanel('Multi-thread');
+    def stop(self) -> TimingResult:
+        if self._t0 is None:
+            raise RuntimeError("Stopwatch was not started")
+        t1 = time.perf_counter()
+        elapsed_ms = int(round((t1 - self._t0) * 1000))
+        return TimingResult(elapsed_ms=elapsed_ms)
 
-  // Derived chart polylines (signals)
-  readonly monoCpuPoints = computed(() => this.toPolylinePoints(this.mono.result(), 'cpu_percent', 0));
-  readonly monoMemPoints = computed(() => this.toPolylinePoints(this.mono.result(), 'rss_mb', null));
 
-  readonly multiCpuPoints = computed(() => this.toPolylinePoints(this.multi.result(), 'cpu_percent', 0));
-  readonly multiMemPoints = computed(() => this.toPolylinePoints(this.multi.result(), 'rss_mb', null));
+===== FILE: ./backend/app/models/__init__.py =====
 
-  // Benchmark state
-  readonly benchmarkRunning = signal(false);
-  readonly benchmarkError = signal<string | null>(null);
-  readonly benchmarkResult = signal<BenchmarkResponse | null>(null);
 
-  // Benchmark derived
-  readonly benchmarkRows = computed<BenchmarkRow[]>(() => {
-    const res = this.benchmarkResult();
-    if (!res) return [];
+===== FILE: ./backend/app/models/schemas.py =====
+from __future__ import annotations
 
-    const out: BenchmarkRow[] = [];
-    for (const [k, v] of Object.entries(res.multi_by_threads ?? {})) {
-      const threads = Number(k);
-      const st = v as BenchmarkStats;
-      out.push({
-        threads,
-        mean: st?.mean_ms ?? 0,
-        std: st?.std_ms ?? 0,
-        runs: st?.runs_ms ?? [],
-      });
+from typing import Dict, List, Literal, Optional
+
+from pydantic import BaseModel, Field, ConfigDict
+
+# -----------------------------
+# Dataset (synthetic logs)
+# -----------------------------
+class DatasetCreateRequest(BaseModel):
+    seed: int = Field(..., description="Random seed for reproducible generation")
+    files_count: int = Field(..., ge=1)
+    lines_per_file: int = Field(..., ge=1)
+    error_rate: float = Field(..., ge=0.0, le=1.0)
+    endpoints_pool: List[str] = Field(..., min_length=1)
+    users_count: int = Field(..., ge=1)
+
+
+class DatasetCreateResponse(BaseModel):
+    dataset_id: str
+    files_count: int
+    lines_per_file: int
+    total_lines: int
+    path: str
+
+
+# -----------------------------
+# Analysis job start requests
+# -----------------------------
+class AnalyzeMonoRequest(BaseModel):
+    dataset_id: str
+
+
+class AnalyzeMultiRequest(BaseModel):
+    dataset_id: str
+    thread_count: int = Field(..., ge=1)
+
+
+class AnalyzeProcessRequest(BaseModel):
+    dataset_id: str
+    process_count: int = Field(..., ge=1)
+
+
+class JobStartResponse(BaseModel):
+    job_id: str
+
+
+# -----------------------------
+# Job status / progress
+# -----------------------------
+JobState = Literal["queued", "running", "done", "error"]
+
+
+class JobStatusResponse(BaseModel):
+    """
+    Frontend expects:
+      - processed_lines
+      - total_lines
+    We also expose processed_files/total_files for better UI and demo clarity.
+    """
+    state: JobState
+    progress_percent: float = Field(..., ge=0.0, le=100.0)
+
+    processed_lines: int = Field(..., ge=0)
+    total_lines: int = Field(..., ge=0)
+
+    processed_files: int = Field(default=0, ge=0)
+    total_files: int = Field(default=0, ge=0)
+
+    started_at: Optional[str] = Field(
+        default=None,
+        description="ISO8601 timestamp string (server time) when job started",
+    )
+    elapsed_ms: int = Field(..., ge=0)
+    error_message: Optional[str] = None
+
+
+# -----------------------------
+# Analysis outputs
+# -----------------------------
+class NamedCount(BaseModel):
+    name: str
+    count: int = Field(..., ge=0)
+
+
+class AnalyzerReport(BaseModel):
+    total_lines: int = Field(..., ge=0)
+    total_errors: int = Field(..., ge=0)
+    error_rate: float = Field(..., ge=0.0, le=1.0)
+
+    top_5_endpoints_by_count: List[NamedCount] = Field(default_factory=list)
+    top_5_users_by_count: List[NamedCount] = Field(default_factory=list)
+
+    latency_min_ms: int = Field(..., ge=0)
+    latency_avg_ms: float = Field(..., ge=0.0)
+    latency_p95_ms: float = Field(..., ge=0.0)
+
+
+class ResourceSample(BaseModel):
+    t_ms: int = Field(..., ge=0, description="Time since job start (ms)")
+    cpu_percent: float = Field(..., ge=0.0, description="Process CPU % at sample time")
+    rss_mb: float = Field(..., ge=0.0, description="Resident memory (MB) at sample time")
+
+
+class JobResultResponse(BaseModel):
+    timing_ms: int = Field(..., ge=0, description="Server-side analysis time (ms)")
+    resource_samples: List[ResourceSample] = Field(default_factory=list)
+    report: AnalyzerReport
+
+
+# -----------------------------
+# Benchmarking (10 runs, mean/std, scalability)
+# -----------------------------
+BenchmarkMode = Literal["mono", "multi", "both"]
+
+
+class BenchmarkRequest(BaseModel):
+    dataset_id: str
+    runs: int = Field(default=10, ge=1)
+    thread_counts: List[int] = Field(default_factory=lambda: [1, 2, 4, 8])
+    mode: BenchmarkMode = "both"
+
+
+class BenchmarkStats(BaseModel):
+    mean_ms: float = Field(..., ge=0.0)
+    std_ms: float = Field(..., ge=0.0)
+    runs_ms: List[float] = Field(default_factory=list)
+
+
+class BarChartData(BaseModel):
+    labels: List[str] = Field(default_factory=list)  # e.g. ["mono", "multi(4)"]
+    means_ms: List[float] = Field(default_factory=list)
+    stds_ms: List[float] = Field(default_factory=list)
+
+
+class LineChartData(BaseModel):
+    thread_counts: List[int] = Field(default_factory=list)  # e.g. [1,2,4,8]
+    means_ms: List[float] = Field(default_factory=list)
+    stds_ms: List[float] = Field(default_factory=list)
+
+
+class BenchmarkResponse(BaseModel):
+    """
+    raw:
+      - mono: one entry
+      - multi: one entry per thread_count (keyed by thread count int)
+    plot-ready:
+      - bar: mono vs chosen multi
+      - line: scalability for multi (threads vs time)
+    """
+    model_config = ConfigDict(extra="forbid")
+
+    mode: BenchmarkMode
+    mono: Optional[BenchmarkStats] = None
+    multi_by_threads: Dict[int, BenchmarkStats] = Field(default_factory=dict)
+    bar_chart: BarChartData = Field(default_factory=BarChartData)
+    line_chart: LineChartData = Field(default_factory=LineChartData)
+
+
+===== FILE: ./backend/app/api/__init__.py =====
+
+
+===== FILE: ./backend/app/api/routes.py =====
+from fastapi import APIRouter, HTTPException
+
+from backend.app.models.schemas import (
+    AnalyzeMonoRequest,
+    AnalyzeMultiRequest,
+    AnalyzeProcessRequest,
+    BenchmarkRequest,
+    BenchmarkResponse,
+    DatasetCreateRequest,
+    DatasetCreateResponse,
+    JobResultResponse,
+    JobStartResponse,
+    JobStatusResponse,
+)
+from backend.app.services.benchmark import run_benchmark
+from backend.app.services.job_manager import (
+    get_result,
+    get_status,
+    start_mono_job,
+    start_multi_job,
+    start_process_job,
+)
+from backend.app.services.log_generator import generate_dataset
+
+router = APIRouter(prefix="/api", tags=["api"])
+
+
+@router.get("/health")
+def health_check() -> dict:
+    return {"status": "ok"}
+
+
+@router.post("/datasets", response_model=DatasetCreateResponse)
+def create_dataset(req: DatasetCreateRequest) -> DatasetCreateResponse:
+    return generate_dataset(req)
+
+
+@router.post("/analyze/mono", response_model=JobStartResponse)
+def analyze_mono(req: AnalyzeMonoRequest) -> JobStartResponse:
+    try:
+        job_id = start_mono_job(req.dataset_id)
+        return JobStartResponse(job_id=job_id)
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+
+
+@router.post("/analyze/multi", response_model=JobStartResponse)
+def analyze_multi(req: AnalyzeMultiRequest) -> JobStartResponse:
+    try:
+        job_id = start_multi_job(req.dataset_id, req.thread_count)
+        return JobStartResponse(job_id=job_id)
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+
+
+@router.post("/analyze/process", response_model=JobStartResponse)
+def analyze_process(req: AnalyzeProcessRequest) -> JobStartResponse:
+    try:
+        job_id = start_process_job(req.dataset_id, req.process_count)
+        return JobStartResponse(job_id=job_id)
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+
+
+@router.get("/jobs/{job_id}/status", response_model=JobStatusResponse)
+def job_status(job_id: str) -> JobStatusResponse:
+    try:
+        return get_status(job_id)
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
+
+
+@router.get("/jobs/{job_id}/result", response_model=JobResultResponse)
+def job_result(job_id: str) -> JobResultResponse:
+    try:
+        return get_result(job_id)
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
+    except RuntimeError as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
+
+
+@router.post("/benchmark", response_model=BenchmarkResponse)
+def benchmark(req: BenchmarkRequest) -> BenchmarkResponse:
+    try:
+        return run_benchmark(req)
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+
+
+===== FILE: ./backend/app/main.py =====
+# This is a sample Python script.
+
+# Press ⌃R to execute it or replace it with your code.
+# Press Double ⇧ to search everywhere for classes, files, tool windows, actions, and settings.
+
+
+def print_hi(name):
+    # Use a breakpoint in the code line below to debug your script.
+    print(f'Hi, {name}')  # Press ⌘F8 to toggle the breakpoint.
+
+
+# Press the green button in the gutter to run the script.
+if __name__ == '__main__':
+    print_hi('PyCharm')
+
+# See PyCharm help at https://www.jetbrains.com/help/pycharm/
+
+
+===== FILE: ./backend/app/services/log_generator.py =====
+# ===== FILE: ./backend/app/services/log_generator.py =====
+from __future__ import annotations
+
+import json
+import random
+import uuid
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import List
+
+from backend.app.core.config import DATA_DIR
+from backend.app.models.schemas import DatasetCreateRequest, DatasetCreateResponse
+
+
+def _iso_ts(dt: datetime) -> str:
+    # ISO8601 with milliseconds and 'Z'
+    return dt.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _safe_endpoints(endpoints: List[str]) -> List[str]:
+    cleaned = [e.strip() for e in endpoints if e and e.strip()]
+    if not cleaned:
+        cleaned = ["/"]
+    return cleaned
+
+
+def generate_dataset(req: DatasetCreateRequest) -> DatasetCreateResponse:
+    """
+    Generate synthetic log files under: data/<dataset_id>/file_XXX.log
+
+    Format per line:
+      timestamp_iso|level|endpoint|latency_ms|user_id
+
+    Also writes:
+      data/<dataset_id>/meta.json
+      (used by the backend to show accurate progress in jobs)
+    """
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+    dataset_id = f"ds_{uuid.uuid4().hex[:12]}"
+    dataset_dir: Path = DATA_DIR / dataset_id
+    dataset_dir.mkdir(parents=True, exist_ok=False)
+
+    rng = random.Random(req.seed)
+    endpoints = _safe_endpoints(req.endpoints_pool)
+
+    # Deterministic base timestamp for reproducibility across machines
+    base_time = datetime(2026, 1, 21, 0, 0, 0, tzinfo=timezone.utc)
+
+    total_lines = req.files_count * req.lines_per_file
+
+    # Write meta.json (video-friendly progress accuracy)
+    meta_path = dataset_dir / "meta.json"
+    meta_payload = {
+        "dataset_id": dataset_id,
+        "files_count": req.files_count,
+        "lines_per_file": req.lines_per_file,
+        "total_lines": total_lines,
+        "seed": req.seed,
+        "error_rate": req.error_rate,
+        "users_count": req.users_count,
+        "endpoints_pool": endpoints,
+        "format": "timestamp_iso|level|endpoint|latency_ms|user_id",
     }
-
-    out.sort((a, b) => a.threads - b.threads);
-    return out;
-  });
-
-  readonly benchmarkBars = computed<BenchmarkBar[]>(() => {
-    const res = this.benchmarkResult();
-    const bar = res?.bar_chart;
-    if (!bar || !bar.labels?.length) return [];
-
-    const labels = bar.labels;
-    const means = bar.means_ms ?? [];
-    const stds = bar.stds_ms ?? [];
-
-    const W = 300;
-    const H = 120;
-
-    const padTop = 10;
-    const padBottom = 22;
-    const padLeft = 10;
-    const padRight = 10;
-
-    const chartH = H - padTop - padBottom;
-    const chartW = W - padLeft - padRight;
-
-    const maxMean = Math.max(1e-9, ...means);
-    const maxStdTop = Math.max(1e-9, ...means.map((m, i) => m + (stds[i] ?? 0)));
-    const scaleMax = Math.max(maxMean, maxStdTop);
-
-    const n = labels.length;
-    const gap = 16;
-    const barW = n > 0 ? Math.max(18, Math.floor((chartW - gap * (n - 1)) / n)) : 24;
-
-    const bars: BenchmarkBar[] = [];
-
-    for (let i = 0; i < n; i++) {
-      const mean = Number(means[i] ?? 0);
-      const std = Number(stds[i] ?? 0);
-
-      const x = padLeft + i * (barW + gap);
-      const h = Math.max(0, (mean / scaleMax) * chartH);
-      const y = padTop + (chartH - h);
-
-      const errTop = mean + std;
-      const errBot = Math.max(0, mean - std);
-
-      const errTopY = padTop + (chartH - (errTop / scaleMax) * chartH);
-      const errBottomY = padTop + (chartH - (errBot / scaleMax) * chartH);
-
-      bars.push({
-        label: String(labels[i]),
-        mean,
-        std,
-        x,
-        y,
-        w: barW,
-        h,
-        errTopY,
-        errBottomY,
-      });
-    }
-
-    return bars;
-  });
-
-  readonly benchmarkLinePoints = computed(() => {
-    const res = this.benchmarkResult();
-    const line = res?.line_chart;
-    if (!line || !line.thread_counts?.length) return '';
-
-    const W = 300;
-    const H = 120;
-
-    const padTop = 10;
-    const padBottom = 22;
-    const padLeft = 10;
-    const padRight = 10;
-
-    const xs = line.thread_counts.map((t) => Number(t));
-    const ys = line.means_ms.map((m) => Number(m));
-
-    if (xs.length < 2) return '';
-
-    const minX = Math.min(...xs);
-    const maxX = Math.max(...xs);
-    const minY = Math.min(...ys);
-    const maxY = Math.max(...ys);
-
-    const chartW = W - padLeft - padRight;
-    const chartH = H - padTop - padBottom;
-
-    const spanX = Math.max(1e-9, maxX - minX);
-    const spanY = Math.max(1e-9, maxY - minY);
-
-    const pts = xs.map((xv, i) => {
-      const yv = ys[i];
-      const x = padLeft + ((xv - minX) / spanX) * chartW;
-      const y = padTop + (chartH - ((yv - minY) / spanY) * chartH);
-      return `${x.toFixed(1)},${y.toFixed(1)}`;
-    });
-
-    return pts.join(' ');
-  });
-
-  readonly benchmarkSpeedupText = computed(() => {
-    const res = this.benchmarkResult();
-    if (!res || !res.mono || !res.bar_chart?.labels?.length) return null;
-
-    const monoMean = res.mono.mean_ms ?? 0;
-    const idxMulti = res.bar_chart.labels.findIndex((l) => String(l).startsWith('multi'));
-    if (idxMulti < 0) return null;
-
-    const multiMean = Number(res.bar_chart.means_ms[idxMulti] ?? 0);
-    if (monoMean <= 0 || multiMean <= 0) return null;
-
-    const speedup = monoMean / multiMean;
-    return `${speedup.toFixed(2)}x`;
-  });
-
-  constructor() {
-    effect(() => {
-      const jobId = this.mono.jobId();
-      this.bindPolling(this.mono, jobId);
-    });
-
-    effect(() => {
-      const jobId = this.multi.jobId();
-      this.bindPolling(this.multi, jobId);
-    });
-  }
-
-  // ---------- Dataset presets ----------
-  applyPreset(key: DatasetPresetKey): void {
-    const p = this.datasetPresets.find((x) => x.key === key);
-    if (!p) return;
-
-    this.datasetForm.patchValue({
-      files_count: p.files_count,
-      lines_per_file: p.lines_per_file,
-      error_rate: p.error_rate,
-      users_count: p.users_count,
-    });
-  }
-
-  // ---------- Actions ----------
-  generateDataset(): void {
-    if (this.datasetForm.invalid) {
-      this.datasetForm.markAllAsTouched();
-      return;
-    }
-
-    const v = this.datasetForm.getRawValue();
-    const payload: DatasetCreateRequest = {
-      seed: v.seed,
-      files_count: v.files_count,
-      lines_per_file: v.lines_per_file,
-      error_rate: v.error_rate,
-      users_count: v.users_count,
-      endpoints_pool: this.parseEndpoints(v.endpoints_text),
-    };
-
-    this.api.createDataset(payload).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
-      next: (res) => {
-        this.dataset.set(res);
-        this.runForm.controls.dataset_id.setValue(res.dataset_id);
-        this.benchmarkForm.controls.dataset_id.setValue(res.dataset_id);
-      },
-      error: (err) => alert(this.httpErrorToText(err)),
-    });
-  }
-
-  startMono(): void {
-    if (this.runForm.controls.dataset_id.invalid) {
-      this.runForm.controls.dataset_id.markAsTouched();
-      return;
-    }
-    const datasetId = this.runForm.controls.dataset_id.getRawValue().trim();
-
-    this.resetPanel(this.mono);
-    this.api
-      .startMono({ dataset_id: datasetId })
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe({
-        next: (res) => this.mono.jobId.set(res.job_id),
-        error: (err) => this.mono.error.set(this.httpErrorToText(err)),
-      });
-  }
-
-  startMulti(): void {
-    if (this.runForm.invalid) {
-      this.runForm.markAllAsTouched();
-      return;
-    }
-    const datasetId = this.runForm.controls.dataset_id.getRawValue().trim();
-    const threadCount = this.runForm.controls.thread_count.getRawValue();
-
-    this.resetPanel(this.multi);
-    this.api
-      .startMulti({ dataset_id: datasetId, thread_count: threadCount })
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe({
-        next: (res) => this.multi.jobId.set(res.job_id),
-        error: (err) => this.multi.error.set(this.httpErrorToText(err)),
-      });
-  }
-
-  runBenchmark(): void {
-    if (this.benchmarkForm.invalid) {
-      this.benchmarkForm.markAllAsTouched();
-      return;
-    }
-
-    const v = this.benchmarkForm.getRawValue();
-    const datasetId = v.dataset_id.trim();
-    const runs = Number(v.runs);
-    const mode = v.mode;
-
-    const threadCounts = this.parseThreadCounts(v.thread_counts_text);
-    const req: BenchmarkRequest = {
-      dataset_id: datasetId,
-      runs,
-      mode,
-      thread_counts: threadCounts,
-    };
-
-    this.benchmarkError.set(null);
-    this.benchmarkResult.set(null);
-    this.benchmarkRunning.set(true);
-
-    this.api.runBenchmark(req).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
-      next: (res) => {
-        this.benchmarkResult.set(res);
-        this.benchmarkRunning.set(false);
-      },
-      error: (err) => {
-        this.benchmarkError.set(this.httpErrorToText(err));
-        this.benchmarkRunning.set(false);
-      },
-    });
-  }
-
-  stop(panel: PanelSignals): void {
-    panel.stopPolling();
-  }
-
-  // ---------- Polling ----------
-  private bindPolling(panel: PanelSignals, jobId: string | null): void {
-    panel.stopPolling();
-    if (!jobId) return;
-
-    panel.isPolling.set(true);
-
-    // exhaustMap prevents canceling in-flight HTTP calls (no "canceled" spam)
-    const sub = timer(0, this.pollMs)
-      .pipe(takeUntilDestroyed(this.destroyRef), exhaustMap(() => this.api.getJobStatus(jobId)))
-      .subscribe({
-        next: (st) => {
-          panel.status.set(st);
-
-          if (st.state === 'error') {
-            panel.error.set(st.error_message ?? 'Job failed');
-            panel.isPolling.set(false);
-            sub.unsubscribe();
-            return;
-          }
-
-          if (st.state === 'done') {
-            panel.isPolling.set(false);
-            sub.unsubscribe();
-
-            this.api.getJobResult(jobId).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
-              next: (res) => panel.result.set(res),
-              error: (err) => panel.error.set(this.httpErrorToText(err)),
-            });
-          }
-        },
-        error: (err) => {
-          panel.error.set(this.httpErrorToText(err));
-          panel.isPolling.set(false);
-          sub.unsubscribe();
-        },
-      });
-
-    panel.stopPolling = () => {
-      if (!sub.closed) sub.unsubscribe();
-      panel.isPolling.set(false);
-    };
-  }
-
-  // ---------- Helpers ----------
-  private createPanel(title: string): PanelSignals {
-    const jobId = signal<string | null>(null);
-    const status = signal<JobStatusResponse | null>(null);
-    const result = signal<JobResultResponse | null>(null);
-    const error = signal<string | null>(null);
-    const isPolling = signal<boolean>(false);
-
-    return {
-      title,
-      jobId,
-      status,
-      result,
-      error,
-      isPolling,
-      stopPolling: () => {
-        isPolling.set(false);
-      },
-    };
-  }
-
-  private resetPanel(panel: PanelSignals): void {
-    panel.stopPolling();
-    panel.jobId.set(null);
-    panel.status.set(null);
-    panel.result.set(null);
-    panel.error.set(null);
-    panel.isPolling.set(false);
-  }
-
-  private parseEndpoints(text: string): string[] {
-    const lines = text
-      .split('\n')
-      .map((s) => s.trim())
-      .filter((s) => s.length > 0);
-
-    return lines.length ? lines : ['/'];
-  }
-
-  private parseThreadCounts(text: string): number[] {
-    const raw = text
-      .split(/[\s,]+/g)
-      .map((s) => s.trim())
-      .filter(Boolean);
-
-    const nums = raw
-      .map((s) => Number(s))
-      .filter((n) => Number.isFinite(n) && n >= 1)
-      .map((n) => Math.floor(n));
-
-    const unique = Array.from(new Set(nums));
-    unique.sort((a, b) => a - b);
-    return unique.length ? unique : [1, 2, 4, 8];
-  }
-
-  private httpErrorToText(err: unknown): string {
-    if (!isRecord(err)) return 'Request failed';
-
-    const errorObj = err['error'];
-    if (isRecord(errorObj)) {
-      const detail = errorObj['detail'];
-      if (typeof detail === 'string' && detail.trim().length) return detail;
-    }
-
-    const msg = err['message'];
-    if (typeof msg === 'string' && msg.trim().length) return msg;
-
-    return 'Request failed';
-  }
-
-  private toPolylinePoints(
-    result: JobResultResponse | null,
-    key: 'cpu_percent' | 'rss_mb',
-    minOverride: number | null
-  ): string {
-    const samples = result?.resource_samples ?? [];
-    if (samples.length < 2) return '';
-
-    const W = 300;
-    const H = 120;
-
-    const maxT = Math.max(...samples.map((s) => s.t_ms));
-    const values = samples.map((s) => (key === 'cpu_percent' ? s.cpu_percent : s.rss_mb));
-
-    const minV = minOverride !== null ? minOverride : Math.min(...values);
-    const maxV = Math.max(...values);
-    const spanV = Math.max(1e-9, maxV - minV);
-
-    return samples
-      .map((s) => {
-        const x = (s.t_ms / maxT) * W;
-        const v = key === 'cpu_percent' ? s.cpu_percent : s.rss_mb;
-        const y = H - ((v - minV) / spanV) * H;
-        return `${x.toFixed(1)},${y.toFixed(1)}`;
-      })
-      .join(' ');
-  }
-}
-
-
-===== FILE: ./frontend/src/app/features/benchmark/benchmark.component.ts =====
-import {
-  ChangeDetectionStrategy,
-  Component,
-  DestroyRef,
-  computed,
-  effect,
-  inject,
-  input,
-  signal,
-} from '@angular/core';
-import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-
-import { ApiService } from '../../core/api.service';
-import type { BenchmarkMode, BenchmarkRequest, BenchmarkResponse, BenchmarkStats } from '../../core/api.types';
-
-type MultiRow = {
-  threadCount: number;
-  stats: BenchmarkStats;
-  speedup: number | null;     // mono_mean / multi_mean
-  efficiency: number | null;  // speedup / threads
-};
-
-type SvgTick = { y: number; value: number };
-
-type BarItem = {
-  label: string;
-  mean: number;
-  std: number;
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-  errY1: number;
-  errY2: number;
-};
-
-type LineItem = {
-  threadCount: number;
-  mean: number;
-  std: number;
-  x: number;
-  y: number;
-  errY1: number;
-  errY2: number;
-};
-
-@Component({
-  selector: 'app-benchmark',
-  standalone: true,
-  imports: [ReactiveFormsModule],
-  templateUrl: './benchmark.component.html',
-  styleUrl: './benchmark.component.scss',
-  changeDetection: ChangeDetectionStrategy.OnPush,
-})
-export class BenchmarkComponent {
-  private readonly api = inject(ApiService);
-  private readonly destroyRef = inject(DestroyRef);
-
-  // Signal input (Angular new syntax)
-  readonly datasetId = input<string | null>(null);
-
-  readonly form = new FormGroup({
-    dataset_id: new FormControl('', { nonNullable: true, validators: [Validators.required] }),
-    runs: new FormControl(10, { nonNullable: true, validators: [Validators.required, Validators.min(1)] }),
-    mode: new FormControl<BenchmarkMode>('both', { nonNullable: true, validators: [Validators.required] }),
-    thread_counts_text: new FormControl('1,2,4,8', { nonNullable: true, validators: [Validators.required] }),
-  });
-
-  readonly isRunning = signal(false);
-  readonly error = signal<string | null>(null);
-  readonly result = signal<BenchmarkResponse | null>(null);
-
-  // ---- Derived data ----
-  readonly monoMean = computed(() => this.result()?.mono?.mean_ms ?? null);
-
-  readonly multiRows = computed<MultiRow[]>(() => {
-    const res = this.result();
-    if (!res) return [];
-
-    const monoMean = res.mono?.mean_ms ?? null;
-
-    const entries = Object.entries(res.multi_by_threads ?? {});
-    const baseRows = entries
-      .map(([k, stats]) => ({ threadCount: Number(k), stats }))
-      .filter((r) => Number.isFinite(r.threadCount))
-      .sort((a, b) => a.threadCount - b.threadCount);
-
-    return baseRows.map((r) => {
-      const m = r.stats.mean_ms;
-      const speedup = monoMean && m > 0 ? monoMean / m : null;
-      const efficiency = speedup !== null && r.threadCount > 0 ? speedup / r.threadCount : null;
-      return { ...r, speedup, efficiency };
-    });
-  });
-
-  readonly bestMulti = computed(() => {
-    const rows = this.multiRows();
-    if (!rows.length) return null;
-    return rows[rows.length - 1];
-  });
-
-  readonly speedupBest = computed(() => {
-    const best = this.bestMulti();
-    return best?.speedup ?? null;
-  });
-
-  readonly efficiencyBest = computed(() => {
-    const best = this.bestMulti();
-    return best?.efficiency ?? null;
-  });
-
-  // ---- Chart sizing ----
-  readonly BAR_W = 520;
-  readonly BAR_H = 220;
-  readonly LINE_W = 520;
-  readonly LINE_H = 220;
-
-  // ---- Bar chart (mono vs multi(best tc)) ----
-  readonly barMax = computed(() => {
-    const res = this.result();
-    if (!res) return 1;
-
-    const labels = res.bar_chart?.labels ?? [];
-    const means = res.bar_chart?.means_ms ?? [];
-    const stds = res.bar_chart?.stds_ms ?? [];
-
-    let mx = 1;
-    for (let i = 0; i < labels.length; i++) {
-      const mean = Number(means[i] ?? 0);
-      const std = Number(stds[i] ?? 0);
-      mx = Math.max(mx, mean + std);
-    }
-    return mx;
-  });
-
-  readonly barTicks = computed<SvgTick[]>(() => {
-    // 4 ticks: 0%, 25%, 50%, 75%, 100%
-    const W = this.BAR_W;
-    const H = this.BAR_H;
-
-    const padL = 44;
-    const padR = 16;
-    const padT = 16;
-    const padB = 44;
-
-    const plotH = H - padT - padB;
-    const maxV = this.barMax();
-
-    const ticks: SvgTick[] = [];
-    const steps = 4;
-    for (let i = 0; i <= steps; i++) {
-      const t = i / steps;
-      const value = maxV * t;
-      const y = padT + (1 - t) * plotH;
-      ticks.push({ y, value });
-    }
-    return ticks;
-  });
-
-  readonly barItems = computed<BarItem[]>(() => {
-    const res = this.result();
-    if (!res) return [];
-
-    const labels = res.bar_chart?.labels ?? [];
-    const means = res.bar_chart?.means_ms ?? [];
-    const stds = res.bar_chart?.stds_ms ?? [];
-
-    const W = this.BAR_W;
-    const H = this.BAR_H;
-
-    const padL = 44;
-    const padR = 16;
-    const padT = 16;
-    const padB = 44;
-
-    const plotW = W - padL - padR;
-    const plotH = H - padT - padB;
-
-    const maxV = this.barMax();
-    const n = Math.max(1, labels.length);
-    const gap = 16;
-    const band = plotW / n;
-    const barW = Math.max(8, band - gap);
-
-    const items: BarItem[] = [];
-
-    for (let i = 0; i < labels.length; i++) {
-      const label = String(labels[i] ?? '');
-      const mean = Number(means[i] ?? 0);
-      const std = Number(stds[i] ?? 0);
-
-      const x = padL + i * band + (band - barW) / 2;
-
-      const h = maxV > 0 ? (mean / maxV) * plotH : 0;
-      const y = padT + (plotH - h);
-
-      const errTop = mean + std;
-      const errBot = Math.max(0, mean - std);
-
-      const errY1 = padT + (plotH - (errTop / maxV) * plotH);
-      const errY2 = padT + (plotH - (errBot / maxV) * plotH);
-
-      items.push({
-        label,
-        mean,
-        std,
-        x,
-        y,
-        w: barW,
-        h,
-        errY1,
-        errY2,
-      });
-    }
-
-    return items;
-  });
-
-  // ---- Line chart (scalability) ----
-  readonly lineMax = computed(() => {
-    const res = this.result();
-    if (!res) return 1;
-
-    // Prefer backend line_chart if provided; else build from multiRows
-    const tc = res.line_chart?.thread_counts?.length ? res.line_chart.thread_counts : this.multiRows().map(r => r.threadCount);
-    const means = res.line_chart?.means_ms?.length ? res.line_chart.means_ms : this.multiRows().map(r => r.stats.mean_ms);
-    const stds = res.line_chart?.stds_ms?.length ? res.line_chart.stds_ms : this.multiRows().map(r => r.stats.std_ms);
-
-    let mx = 1;
-    for (let i = 0; i < tc.length; i++) {
-      const mean = Number(means[i] ?? 0);
-      const std = Number(stds[i] ?? 0);
-      mx = Math.max(mx, mean + std);
-    }
-    return mx;
-  });
-
-  readonly lineTicks = computed<SvgTick[]>(() => {
-    const W = this.LINE_W;
-    const H = this.LINE_H;
-
-    const padL = 44;
-    const padR = 16;
-    const padT = 16;
-    const padB = 44;
-
-    const plotH = H - padT - padB;
-    const maxV = this.lineMax();
-
-    const ticks: SvgTick[] = [];
-    const steps = 4;
-    for (let i = 0; i <= steps; i++) {
-      const t = i / steps;
-      const value = maxV * t;
-      const y = padT + (1 - t) * plotH;
-      ticks.push({ y, value });
-    }
-    return ticks;
-  });
-
-  readonly lineItems = computed<LineItem[]>(() => {
-    const res = this.result();
-    if (!res) return [];
-
-    const threads =
-      res.line_chart?.thread_counts?.length ? res.line_chart.thread_counts : this.multiRows().map((r) => r.threadCount);
-    const means =
-      res.line_chart?.means_ms?.length ? res.line_chart.means_ms : this.multiRows().map((r) => r.stats.mean_ms);
-    const stds =
-      res.line_chart?.stds_ms?.length ? res.line_chart.stds_ms : this.multiRows().map((r) => r.stats.std_ms);
-
-    const W = this.LINE_W;
-    const H = this.LINE_H;
-
-    const padL = 44;
-    const padR = 16;
-    const padT = 16;
-    const padB = 44;
-
-    const plotW = W - padL - padR;
-    const plotH = H - padT - padB;
-
-    const maxV = this.lineMax();
-    const n = threads.length;
-
-    if (n === 0) return [];
-
-    const items: LineItem[] = [];
-    for (let i = 0; i < n; i++) {
-      const threadCount = Number(threads[i] ?? 0);
-      const mean = Number(means[i] ?? 0);
-      const std = Number(stds[i] ?? 0);
-
-      const x = n === 1 ? padL + plotW / 2 : padL + (i / (n - 1)) * plotW;
-      const y = padT + (plotH - (mean / maxV) * plotH);
-
-      const errTop = mean + std;
-      const errBot = Math.max(0, mean - std);
-      const errY1 = padT + (plotH - (errTop / maxV) * plotH);
-      const errY2 = padT + (plotH - (errBot / maxV) * plotH);
-
-      items.push({ threadCount, mean, std, x, y, errY1, errY2 });
-    }
-
-    return items;
-  });
-
-  readonly linePolyline = computed(() => {
-    const items = this.lineItems();
-    if (items.length < 2) return '';
-    return items.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
-  });
-
-  constructor() {
-    // If parent provides datasetId, auto-fill it (only if input field is empty)
-    effect(() => {
-      const incoming = this.datasetId();
-      if (!incoming) return;
-
-      const current = this.form.controls.dataset_id.getRawValue().trim();
-      if (!current) {
-        this.form.controls.dataset_id.setValue(incoming);
-      }
-    });
-  }
-
-  run(): void {
-    this.error.set(null);
-    this.result.set(null);
-
-    if (this.form.invalid) {
-      this.form.markAllAsTouched();
-      return;
-    }
-
-    const v = this.form.getRawValue();
-    const datasetId = v.dataset_id.trim();
-    const threadCounts = this.parseThreadCounts(v.thread_counts_text);
-
-    const req: BenchmarkRequest = {
-      dataset_id: datasetId,
-      runs: v.runs,
-      mode: v.mode,
-      thread_counts: threadCounts,
-    };
-
-    this.isRunning.set(true);
-
-    this.api
-      .runBenchmark(req)
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe({
-        next: (res) => {
-          this.result.set(res);
-          this.isRunning.set(false);
-        },
-        error: (err) => {
-          this.error.set(this.httpErrorToText(err));
-          this.isRunning.set(false);
-        },
-      });
-  }
-
-  clear(): void {
-    this.error.set(null);
-    this.result.set(null);
-  }
-
-  // ---- helpers ----
-  private parseThreadCounts(text: string): number[] {
-    const parts = text
-      .split(/[\s,;]+/g)
-      .map((x) => x.trim())
-      .filter(Boolean);
-
-    const nums = parts
-      .map((p) => Number(p))
-      .filter((n) => Number.isFinite(n) && n >= 1)
-      .map((n) => Math.floor(n));
-
-    return Array.from(new Set(nums)).sort((a, b) => a - b);
-  }
-
-  private httpErrorToText(err: unknown): string {
-    const e = err as any;
-    if (e?.error?.detail) return String(e.error.detail);
-    if (e?.message) return String(e.message);
-    return 'Request failed';
-  }
-}
-
-
-===== FILE: ./frontend/src/app/features/benchmark/benchmark.component.scss =====
-.wrap {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.head {
-  h2 {
-    margin: 0;
-    font-size: 16px;
-  }
-
-  .sub {
-    margin: 6px 0 0 0;
-    font-size: 13px;
-    color: #666;
-  }
-}
-
-.grid {
-  display: grid;
-  grid-template-columns: 2fr 1fr 1fr;
-  gap: 10px;
-  align-items: end;
-}
-
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-
-  label {
-    font-size: 12px;
-    color: #666;
-  }
-
-  input,
-  select {
-    border: 1px solid #dcdcdc;
-    border-radius: 10px;
-    padding: 8px 10px;
-    font-size: 13px;
-    outline: none;
-  }
-
-  input:focus,
-  select:focus {
-    border-color: #b7b7b7;
-  }
-}
-
-.wide {
-  grid-column: 1 / -1;
-}
-
-.hint {
-  font-size: 12px;
-  color: #777;
-}
-
-.hint.err {
-  color: #b00020;
-}
-
-.actions {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  grid-column: 1 / -1;
-}
-
-button {
-  border: 1px solid #d3d3d3;
-  background: #f8f8f8;
-  border-radius: 10px;
-  padding: 9px 12px;
-  font-size: 13px;
-  cursor: pointer;
-
-  &:hover {
-    background: #f0f0f0;
-  }
-
-  &:disabled {
-    opacity: 0.6;
-    cursor: not-allowed;
-  }
-}
-
-button.ghost {
-  background: transparent;
-}
-
-.running {
-  font-size: 12px;
-  color: #555;
-}
-
-.error {
-  border: 1px solid #f0b2b2;
-  background: #fff2f2;
-  border-radius: 10px;
-  padding: 10px;
-  font-size: 13px;
-}
-
-.result {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.kpis {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 10px;
-}
-
-.kpi {
-  border: 1px solid #ededed;
-  border-radius: 12px;
-  padding: 10px;
-
-  .k {
-    font-size: 12px;
-    color: #666;
-  }
-
-  .v {
-    margin-top: 4px;
-    font-size: 14px;
-    font-weight: 600;
-  }
-}
-
-.block {
-  border: 1px solid #ededed;
-  border-radius: 12px;
-  padding: 10px;
-
-  h3 {
-    margin: 0 0 8px 0;
-    font-size: 14px;
-  }
-}
-
-.monoRow {
-  display: flex;
-  gap: 16px;
-  font-size: 13px;
-}
-
-.muted {
-  color: #777;
-  font-size: 12px;
-}
-
-.table {
-  display: flex;
-  flex-direction: column;
-  border: 1px solid #eee;
-  border-radius: 10px;
-  overflow: hidden;
-}
-
-.tr {
-  display: grid;
-  grid-template-columns: 0.8fr 1.1fr 1.1fr 1fr 1fr;
-}
-
-.headRow {
-  background: #fafafa;
-}
-
-.th,
-.td {
-  padding: 8px 10px;
-  border-bottom: 1px solid #eee;
-  font-size: 13px;
-}
-
-.th {
-  font-size: 12px;
-  color: #666;
-  font-weight: 600;
-}
-
-.charts {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
-}
-
-.cardish {
-  border: 1px solid #ededed;
-  border-radius: 12px;
-  padding: 10px;
-}
-
-.chartTitle {
-  font-size: 12px;
-  color: #666;
-  margin-bottom: 8px;
-}
-
-.svg {
-  width: 100%;
-  height: 220px;
-  display: block;
-  background: #fcfcfc;
-  border-radius: 10px;
-}
-
-.gridLine {
-  stroke: #eaeaea;
-  stroke-width: 1;
-}
-
-.axisText {
-  font-size: 11px;
-  fill: #666;
-}
-
-.bar {
-  fill: #d9d9d9;
-  stroke: #333;
-  stroke-width: 1;
-}
-
-.errLine,
-.errCap {
-  stroke: #333;
-  stroke-width: 1;
-}
-
-.line {
-  fill: none;
-  stroke: #333;
-  stroke-width: 2;
-}
-
-.pt {
-  fill: #333;
-}
-
-.legend {
-  margin-top: 8px;
-  font-size: 12px;
-  color: #666;
-}
-
-
-===== FILE: ./frontend/src/app/features/benchmark/benchmark.component.html =====
-<div class="wrap">
-  <div class="head">
-    <h2>Benchmark</h2>
-    <p class="sub">
-      Run N times, compute mean/std, and compare mono vs multi (scalability by thread count).
-    </p>
-  </div>
-
-  <form class="grid" [formGroup]="form" (ngSubmit)="run()">
-    <div class="field">
-      <label for="ds">Dataset ID</label>
-      <input id="ds" placeholder="ds_..." formControlName="dataset_id" />
-      @if (form.controls.dataset_id.touched && form.controls.dataset_id.invalid) {
-        <div class="hint err">Dataset ID is required</div>
-      }
-    </div>
-
-    <div class="field">
-      <label for="runs">Runs</label>
-      <input id="runs" type="number" min="1" formControlName="runs" />
-      @if (form.controls.runs.touched && form.controls.runs.invalid) {
-        <div class="hint err">Runs must be ≥ 1</div>
-      }
-    </div>
-
-    <div class="field">
-      <label for="mode">Mode</label>
-      <select id="mode" formControlName="mode">
-        <option value="both">both</option>
-        <option value="mono">mono</option>
-        <option value="multi">multi</option>
-      </select>
-    </div>
-
-    <div class="field wide">
-      <label for="tc">Thread counts</label>
-      <input id="tc" placeholder="1,2,4,8" formControlName="thread_counts_text" />
-      <div class="hint">Comma/space separated. Example: 1,2,4,8</div>
-    </div>
-
-    <div class="actions">
-      <button type="submit" [disabled]="isRunning()">Run benchmark</button>
-      <button type="button" class="ghost" (click)="clear()" [disabled]="isRunning()">Clear</button>
-
-      @if (isRunning()) {
-        <span class="running">Running…</span>
-      }
-    </div>
-  </form>
-
-  @if (error()) {
-    <div class="error" role="alert">{{ error() }}</div>
-  }
-
-  @if (result(); as res) {
-    <div class="result">
-      <div class="kpis">
-        <div class="kpi">
-          <div class="k">Mode</div>
-          <div class="v"><code>{{ res.mode }}</code></div>
-        </div>
-
-        <div class="kpi">
-          <div class="k">Best multi (threads)</div>
-          <div class="v">
-            @if (bestMulti(); as best) {
-              <code>{{ best.threadCount }}</code>
-            } @else {
-              <span class="muted">—</span>
-            }
-          </div>
-        </div>
-
-        <div class="kpi">
-          <div class="k">Speedup (mono / best multi)</div>
-          <div class="v">
-            @if (speedupBest(); as s) {
-              <code>{{ s.toFixed(2) }}x</code>
-            } @else {
-              <span class="muted">—</span>
-            }
-          </div>
-        </div>
-
-        <div class="kpi">
-          <div class="k">Efficiency (speedup / threads)</div>
-          <div class="v">
-            @if (efficiencyBest(); as e) {
-              <code>{{ (e * 100).toFixed(0) }}%</code>
-            } @else {
-              <span class="muted">—</span>
-            }
-          </div>
-        </div>
-      </div>
-
-      <!-- Charts -->
-      <div class="charts">
-        <div class="chart cardish">
-          <div class="chartTitle">Bar — mono vs multi(best)</div>
-
-          <svg
-            class="svg"
-            [attr.viewBox]="'0 0 ' + BAR_W + ' ' + BAR_H"
-            aria-label="Bar chart"
-            role="img"
-          >
-            <!-- horizontal grid + y labels -->
-            @for (t of barTicks(); track t.y) {
-              <line class="gridLine" x1="44" [attr.y1]="t.y" [attr.x2]="BAR_W - 16" [attr.y2]="t.y"></line>
-              <text class="axisText" x="8" [attr.y]="t.y + 4">{{ t.value.toFixed(0) }}</text>
-            }
-
-            <!-- bars -->
-            @for (b of barItems(); track b.label) {
-              <rect class="bar" [attr.x]="b.x" [attr.y]="b.y" [attr.width]="b.w" [attr.height]="b.h"></rect>
-
-              <!-- error bar -->
-              <line class="errLine" [attr.x1]="b.x + b.w / 2" [attr.y1]="b.errY1" [attr.x2]="b.x + b.w / 2" [attr.y2]="b.errY2"></line>
-              <line class="errCap" [attr.x1]="b.x + b.w / 2 - 6" [attr.y1]="b.errY1" [attr.x2]="b.x + b.w / 2 + 6" [attr.y2]="b.errY1"></line>
-              <line class="errCap" [attr.x1]="b.x + b.w / 2 - 6" [attr.y1]="b.errY2" [attr.x2]="b.x + b.w / 2 + 6" [attr.y2]="b.errY2"></line>
-
-              <!-- x label -->
-              <text class="axisText" [attr.x]="b.x + b.w / 2" [attr.y]="BAR_H - 18" text-anchor="middle">
-                {{ b.label }}
-              </text>
-            }
-          </svg>
-
-          <div class="legend">
-            <span><strong>mean</strong> with <strong>±std</strong> (10 runs recommended)</span>
-          </div>
-        </div>
-
-        <div class="chart cardish">
-          <div class="chartTitle">Line — scalability (threads → mean ms)</div>
-
-          <svg
-            class="svg"
-            [attr.viewBox]="'0 0 ' + LINE_W + ' ' + LINE_H"
-            aria-label="Line chart"
-            role="img"
-          >
-            <!-- horizontal grid + y labels -->
-            @for (t of lineTicks(); track t.y) {
-              <line class="gridLine" x1="44" [attr.y1]="t.y" [attr.x2]="LINE_W - 16" [attr.y2]="t.y"></line>
-              <text class="axisText" x="8" [attr.y]="t.y + 4">{{ t.value.toFixed(0) }}</text>
-            }
-
-            <!-- polyline -->
-            @if (linePolyline()) {
-              <polyline class="line" [attr.points]="linePolyline()"></polyline>
-            }
-
-            <!-- points + error bars + x labels -->
-            @for (p of lineItems(); track p.threadCount) {
-              <line class="errLine" [attr.x1]="p.x" [attr.y1]="p.errY1" [attr.x2]="p.x" [attr.y2]="p.errY2"></line>
-              <line class="errCap" [attr.x1]="p.x - 6" [attr.y1]="p.errY1" [attr.x2]="p.x + 6" [attr.y2]="p.errY1"></line>
-              <line class="errCap" [attr.x1]="p.x - 6" [attr.y1]="p.errY2" [attr.x2]="p.x + 6" [attr.y2]="p.errY2"></line>
-
-              <circle class="pt" [attr.cx]="p.x" [attr.cy]="p.y" r="3"></circle>
-
-              <text class="axisText" [attr.x]="p.x" [attr.y]="LINE_H - 18" text-anchor="middle">
-                {{ p.threadCount }}
-              </text>
-            }
-          </svg>
-
-          <div class="legend">
-            <span>x-axis = threads, y-axis = mean time (ms)</span>
-          </div>
-        </div>
-      </div>
-
-      @if (res.mono) {
-        <div class="block">
-          <h3>Mono</h3>
-          <div class="monoRow">
-            <div><span class="muted">mean:</span> <code>{{ res.mono.mean_ms.toFixed(2) }}</code> ms</div>
-            <div><span class="muted">std:</span> <code>{{ res.mono.std_ms.toFixed(2) }}</code> ms</div>
-          </div>
-        </div>
-      }
-
-      <div class="block">
-        <h3>Multi by threads</h3>
-
-        @if (multiRows().length === 0) {
-          <div class="muted">No multi results in response.</div>
-        } @else {
-          <div class="table">
-            <div class="tr headRow">
-              <div class="th">Threads</div>
-              <div class="th">Mean (ms)</div>
-              <div class="th">Std (ms)</div>
-              <div class="th">Speedup</div>
-              <div class="th">Efficiency</div>
-            </div>
-
-            @for (row of multiRows(); track row.threadCount) {
-              <div class="tr">
-                <div class="td"><code>{{ row.threadCount }}</code></div>
-                <div class="td"><code>{{ row.stats.mean_ms.toFixed(2) }}</code></div>
-                <div class="td"><code>{{ row.stats.std_ms.toFixed(2) }}</code></div>
-
-                <div class="td">
-                  @if (row.speedup !== null) {
-                    <code>{{ row.speedup.toFixed(2) }}x</code>
-                  } @else {
-                    <span class="muted">—</span>
-                  }
-                </div>
-
-                <div class="td">
-                  @if (row.efficiency !== null) {
-                    <code>{{ (row.efficiency * 100).toFixed(0) }}%</code>
-                  } @else {
-                    <span class="muted">—</span>
-                  }
-                </div>
-              </div>
-            }
-          </div>
-        }
-      </div>
-    </div>
-  }
-</div>
-
-
-===== FILE: ./frontend/src/app/app.config.ts =====
-import { ApplicationConfig } from '@angular/core';
-import { provideRouter } from '@angular/router';
-import { provideHttpClient } from '@angular/common/http';
-
-import { routes } from './app.routes';
-
-export const appConfig: ApplicationConfig = {
-  providers: [
-    provideRouter(routes),
-    provideHttpClient(),
-  ],
-};
-
-
-===== FILE: ./frontend/src/app/app.html =====
-<!-- ===== FILE: ./frontend/src/app/app.html ===== -->
-<div class="page">
-  <header class="header">
-    <div>
-      <h1>Mono vs Multi — Synthetic Logs</h1>
-      <p class="sub">
-        “Endpoints pool” = the list of endpoints used by the generator to randomly pick an endpoint per log line.
-      </p>
-    </div>
-    <div class="pill">
-      Backend: <code>http://localhost:8000</code>
-    </div>
-  </header>
-
-  <!-- Dataset Generator -->
-  <section class="card">
-    <h2>Dataset generator</h2>
-
-    <div class="presetRow" role="group" aria-label="Dataset size presets">
-      <span class="presetLabel">Presets:</span>
-
-      @for (p of datasetPresets; track p.key) {
-        <button type="button" class="presetBtn" (click)="applyPreset(p.key)">
-          {{ p.label }}
-        </button>
-      }
-
-      <span class="muted presetHint">Use Medium/Large to make progress visible.</span>
-    </div>
-
-    <form class="grid" [formGroup]="datasetForm" (ngSubmit)="generateDataset()">
-      <div class="field">
-        <label for="seed">Seed</label>
-        <input id="seed" type="number" formControlName="seed" />
-      </div>
-
-      <div class="field">
-        <label for="files">Files</label>
-        <input id="files" type="number" formControlName="files_count" />
-      </div>
-
-      <div class="field">
-        <label for="lpf">Lines / file</label>
-        <input id="lpf" type="number" formControlName="lines_per_file" />
-      </div>
-
-      <div class="field">
-        <label for="err">Error rate (0..1)</label>
-        <input id="err" type="number" step="0.01" formControlName="error_rate" />
-      </div>
-
-      <div class="field">
-        <label for="users">Users count</label>
-        <input id="users" type="number" formControlName="users_count" />
-      </div>
-
-      <div class="field endpoints">
-        <label for="endpoints">Endpoints pool (one per line)</label>
-        <textarea id="endpoints" rows="6" formControlName="endpoints_text"></textarea>
-      </div>
-
-      <div class="row">
-        <button type="submit">Generate dataset</button>
-
-        @if (dataset()) {
-          <div class="datasetInfo" aria-live="polite">
-            <div><strong>dataset_id:</strong> <code>{{ dataset()?.dataset_id }}</code></div>
-            <div><strong>total_lines:</strong> {{ dataset()?.total_lines }}</div>
-            <div><strong>path:</strong> <code>{{ dataset()?.path }}</code></div>
-          </div>
-        }
-      </div>
-    </form>
-
-    <div class="row" [formGroup]="runForm">
-      <div class="field grow">
-        <label for="datasetId">Dataset ID to use</label>
-        <input id="datasetId" placeholder="ds_..." formControlName="dataset_id" />
-      </div>
-
-      <div class="field">
-        <label for="threads">Thread count (multi)</label>
-        <input id="threads" type="number" min="1" formControlName="thread_count" />
-      </div>
-    </div>
-  </section>
-
-  <!-- Two Panels -->
-  <section class="panels">
-    <!-- Mono -->
-    <div class="panel card">
-      <div class="panelHead">
-        <h2>{{ mono.title }}</h2>
-        <div class="actions">
-          <button type="button" (click)="startMono()">Start</button>
-          <button type="button" class="ghost" (click)="stop(mono)">Stop polling</button>
-        </div>
-      </div>
-
-      @if (mono.error()) {
-        <div class="error" role="alert">{{ mono.error() }}</div>
-      }
-
-      @if (mono.status(); as st) {
-        <div class="status" aria-live="polite">
-          <div class="row">
-            <span class="badge" [class.ok]="st.state === 'done'" [class.err]="st.state === 'error'">
-              {{ st.state }}
-            </span>
-            <span class="muted">job:</span><code>{{ mono.jobId() }}</code>
-            <span class="muted">elapsed:</span><code>{{ st.elapsed_ms }} ms</code>
-          </div>
-
-          <div class="row">
-            <progress [value]="st.progress_percent" max="100" aria-label="Mono progress"></progress>
-            <span class="muted">{{ st.progress_percent.toFixed(1) }}%</span>
-          </div>
-
-          <div class="row progressMeta">
-            <span class="muted">lines:</span>
-            <code>{{ st.processed_lines }}</code>
-            <span class="muted">/</span>
-            @if (st.total_lines > 0) {
-              <code>{{ st.total_lines }}</code>
-            } @else {
-              <span class="muted">—</span>
-            }
-
-            <span class="muted">files:</span>
-            <code>{{ st.processed_files }}</code>
-            <span class="muted">/</span>
-            <code>{{ st.total_files }}</code>
-          </div>
-        </div>
-      }
-
-      @if (mono.result(); as res) {
-        <div class="result">
-          <div class="kpis">
-            <div class="kpi"><div class="k">Timing</div><div class="v">{{ res.timing_ms }} ms</div></div>
-            <div class="kpi">
-              <div class="k">Error rate</div>
-              <div class="v">{{ (res.report.error_rate * 100).toFixed(2) }}%</div>
-            </div>
-            <div class="kpi">
-              <div class="k">Avg latency</div>
-              <div class="v">{{ res.report.latency_avg_ms.toFixed(1) }} ms</div>
-            </div>
-            <div class="kpi"><div class="k">p95 latency</div><div class="v">{{ res.report.latency_p95_ms }} ms</div></div>
-          </div>
-
-          <div class="kpis kpis2">
-            <div class="kpi"><div class="k">Lines</div><div class="v">{{ res.report.total_lines }}</div></div>
-            <div class="kpi"><div class="k">Errors</div><div class="v">{{ res.report.total_errors }}</div></div>
-            <div class="kpi"><div class="k">Min latency</div><div class="v">{{ res.report.latency_min_ms }} ms</div></div>
-            <div class="kpi"><div class="k">Top items</div><div class="v">see below</div></div>
-          </div>
-
-          <div class="charts">
-            <div class="chart">
-              <div class="chartTitle">CPU%</div>
-              <svg viewBox="0 0 300 120" aria-label="Mono CPU chart" role="img">
-                <polyline [attr.points]="monoCpuPoints()"></polyline>
-              </svg>
-            </div>
-
-            <div class="chart">
-              <div class="chartTitle">Memory (RSS MB)</div>
-              <svg viewBox="0 0 300 120" aria-label="Mono memory chart" role="img">
-                <polyline [attr.points]="monoMemPoints()"></polyline>
-              </svg>
-            </div>
-          </div>
-
-          <div class="topLists" aria-label="Top endpoints and users">
-            <div class="topCard">
-              <div class="topTitle">Top 5 endpoints</div>
-              @if (res.report.top_5_endpoints_by_count.length) {
-                <ol>
-                  @for (e of res.report.top_5_endpoints_by_count; track e.name) {
-                    <li><code>{{ e.name }}</code> — {{ e.count }}</li>
-                  }
-                </ol>
-              } @else {
-                <div class="muted">—</div>
-              }
-            </div>
-
-            <div class="topCard">
-              <div class="topTitle">Top 5 users</div>
-              @if (res.report.top_5_users_by_count.length) {
-                <ol>
-                  @for (u of res.report.top_5_users_by_count; track u.name) {
-                    <li><code>{{ u.name }}</code> — {{ u.count }}</li>
-                  }
-                </ol>
-              } @else {
-                <div class="muted">—</div>
-              }
-            </div>
-          </div>
-        </div>
-      }
-    </div>
-
-    <!-- Multi -->
-    <div class="panel card">
-      <div class="panelHead">
-        <h2>{{ multi.title }}</h2>
-        <div class="actions">
-          <button type="button" (click)="startMulti()">Start</button>
-          <button type="button" class="ghost" (click)="stop(multi)">Stop polling</button>
-        </div>
-      </div>
-
-      @if (multi.error()) {
-        <div class="error" role="alert">{{ multi.error() }}</div>
-      }
-
-      @if (multi.status(); as st) {
-        <div class="status" aria-live="polite">
-          <div class="row">
-            <span class="badge" [class.ok]="st.state === 'done'" [class.err]="st.state === 'error'">
-              {{ st.state }}
-            </span>
-            <span class="muted">job:</span><code>{{ multi.jobId() }}</code>
-            <span class="muted">elapsed:</span><code>{{ st.elapsed_ms }} ms</code>
-          </div>
-
-          <div class="row">
-            <progress [value]="st.progress_percent" max="100" aria-label="Multi progress"></progress>
-            <span class="muted">{{ st.progress_percent.toFixed(1) }}%</span>
-          </div>
-
-          <div class="row progressMeta">
-            <span class="muted">lines:</span>
-            <code>{{ st.processed_lines }}</code>
-            <span class="muted">/</span>
-            @if (st.total_lines > 0) {
-              <code>{{ st.total_lines }}</code>
-            } @else {
-              <span class="muted">—</span>
-            }
-
-            <span class="muted">files:</span>
-            <code>{{ st.processed_files }}</code>
-            <span class="muted">/</span>
-            <code>{{ st.total_files }}</code>
-          </div>
-        </div>
-      }
-
-      @if (multi.result(); as res) {
-        <div class="result">
-          <div class="kpis">
-            <div class="kpi"><div class="k">Timing</div><div class="v">{{ res.timing_ms }} ms</div></div>
-            <div class="kpi">
-              <div class="k">Error rate</div>
-              <div class="v">{{ (res.report.error_rate * 100).toFixed(2) }}%</div>
-            </div>
-            <div class="kpi">
-              <div class="k">Avg latency</div>
-              <div class="v">{{ res.report.latency_avg_ms.toFixed(1) }} ms</div>
-            </div>
-            <div class="kpi"><div class="k">p95 latency</div><div class="v">{{ res.report.latency_p95_ms }} ms</div></div>
-          </div>
-
-          <div class="kpis kpis2">
-            <div class="kpi"><div class="k">Lines</div><div class="v">{{ res.report.total_lines }}</div></div>
-            <div class="kpi"><div class="k">Errors</div><div class="v">{{ res.report.total_errors }}</div></div>
-            <div class="kpi"><div class="k">Min latency</div><div class="v">{{ res.report.latency_min_ms }} ms</div></div>
-            <div class="kpi"><div class="k">Top items</div><div class="v">see below</div></div>
-          </div>
-
-          <div class="charts">
-            <div class="chart">
-              <div class="chartTitle">CPU%</div>
-              <svg viewBox="0 0 300 120" aria-label="Multi CPU chart" role="img">
-                <polyline [attr.points]="multiCpuPoints()"></polyline>
-              </svg>
-            </div>
-
-            <div class="chart">
-              <div class="chartTitle">Memory (RSS MB)</div>
-              <svg viewBox="0 0 300 120" aria-label="Multi memory chart" role="img">
-                <polyline [attr.points]="multiMemPoints()"></polyline>
-              </svg>
-            </div>
-          </div>
-
-          <div class="topLists" aria-label="Top endpoints and users">
-            <div class="topCard">
-              <div class="topTitle">Top 5 endpoints</div>
-              @if (res.report.top_5_endpoints_by_count.length) {
-                <ol>
-                  @for (e of res.report.top_5_endpoints_by_count; track e.name) {
-                    <li><code>{{ e.name }}</code> — {{ e.count }}</li>
-                  }
-                </ol>
-              } @else {
-                <div class="muted">—</div>
-              }
-            </div>
-
-            <div class="topCard">
-              <div class="topTitle">Top 5 users</div>
-              @if (res.report.top_5_users_by_count.length) {
-                <ol>
-                  @for (u of res.report.top_5_users_by_count; track u.name) {
-                    <li><code>{{ u.name }}</code> — {{ u.count }}</li>
-                  }
-                </ol>
-              } @else {
-                <div class="muted">—</div>
-              }
-            </div>
-          </div>
-        </div>
-      }
-    </div>
-  </section>
-
-  <!-- Benchmark -->
-  <section class="card">
-    <div class="panelHead">
-      <h2>Benchmark (multiple runs)</h2>
-      <div class="actions">
-        <button type="button" class="ghost" (click)="benchmarkResult.set(null)" [disabled]="benchmarkRunning()">
-          Clear
-        </button>
-      </div>
-    </div>
-
-    <form class="benchGrid" [formGroup]="benchmarkForm" (ngSubmit)="runBenchmark()">
-      <div class="field">
-        <label for="b_dataset">Dataset ID</label>
-        <input id="b_dataset" placeholder="ds_..." formControlName="dataset_id" />
-      </div>
-
-      <div class="field">
-        <label for="b_runs">Runs</label>
-        <input id="b_runs" type="number" min="1" formControlName="runs" />
-      </div>
-
-      <div class="field">
-        <label for="b_mode">Mode</label>
-        <select id="b_mode" formControlName="mode">
-          <option value="both">both</option>
-          <option value="mono">mono</option>
-          <option value="multi">multi</option>
-        </select>
-      </div>
-
-      <div class="field benchThreads">
-        <label for="b_threads">Thread counts (one per line, or comma-separated)</label>
-        <textarea id="b_threads" rows="4" formControlName="thread_counts_text"></textarea>
-      </div>
-
-      <div class="row benchActions">
-        <button type="submit" [disabled]="benchmarkRunning()">
-          @if (benchmarkRunning()) { Running… } @else { Run benchmark }
-        </button>
-
-        @if (benchmarkRunning()) {
-          <div class="muted" aria-live="polite">
-            Benchmark is synchronous: UI updates when the server returns the final stats.
-          </div>
-        }
-
-        @if (benchmarkSpeedupText(); as sp) {
-          <div class="speedupPill" title="mono_mean / multi_mean (from bar chart comparison)">
-            Speedup: <strong>{{ sp }}</strong>
-          </div>
-        }
-      </div>
-    </form>
-
-    @if (benchmarkError()) {
-      <div class="error" role="alert">{{ benchmarkError() }}</div>
-    }
-
-    @if (benchmarkResult(); as b) {
-      <div class="benchResult">
-        <div class="kpis">
-          @if (b.mono) {
-            <div class="kpi">
-              <div class="k">Mono mean</div>
-              <div class="v">{{ b.mono.mean_ms }} ms</div>
-              <div class="kSub">std: {{ b.mono.std_ms }} ms</div>
-            </div>
-          } @else {
-            <div class="kpi">
-              <div class="k">Mono</div>
-              <div class="v">—</div>
-              <div class="kSub">not run</div>
-            </div>
-          }
-
-          <div class="kpi">
-            <div class="k">Multi variants</div>
-            <div class="v">{{ benchmarkRows().length }}</div>
-            <div class="kSub">thread counts tested</div>
-          </div>
-
-          <div class="kpi">
-            <div class="k">Mode</div>
-            <div class="v">{{ b.mode }}</div>
-            <div class="kSub">backend benchmark</div>
-          </div>
-
-          <div class="kpi">
-            <div class="k">Bar labels</div>
-            <div class="v">{{ b.bar_chart.labels.length }}</div>
-            <div class="kSub">comparison chart</div>
-          </div>
-        </div>
-
-        <div class="benchCharts">
-          <div class="chart">
-            <div class="chartTitle">Bar chart (means ± std)</div>
-            <svg viewBox="0 0 300 120" aria-label="Benchmark bar chart" role="img" class="benchSvg">
-              <line x1="10" y1="98" x2="290" y2="98"></line>
-
-              @for (bar of benchmarkBars(); track bar.label) {
-                <rect
-                  [attr.x]="bar.x"
-                  [attr.y]="bar.y"
-                  [attr.width]="bar.w"
-                  [attr.height]="bar.h"
-                  rx="6"
-                ></rect>
-
-                <line [attr.x1]="bar.x + bar.w / 2" [attr.y1]="bar.errTopY" [attr.x2]="bar.x + bar.w / 2" [attr.y2]="bar.errBottomY"></line>
-                <line [attr.x1]="bar.x + bar.w / 2 - 6" [attr.y1]="bar.errTopY" [attr.x2]="bar.x + bar.w / 2 + 6" [attr.y2]="bar.errTopY"></line>
-                <line [attr.x1]="bar.x + bar.w / 2 - 6" [attr.y1]="bar.errBottomY" [attr.x2]="bar.x + bar.w / 2 + 6" [attr.y2]="bar.errBottomY"></line>
-
-                <text [attr.x]="bar.x + bar.w / 2" y="114" text-anchor="middle">{{ bar.label }}</text>
-              }
-            </svg>
-          </div>
-
-          <div class="chart">
-            <div class="chartTitle">Scalability (threads → mean ms)</div>
-            <svg viewBox="0 0 300 120" aria-label="Benchmark line chart" role="img" class="benchSvg">
-              <line x1="10" y1="98" x2="290" y2="98"></line>
-              <polyline [attr.points]="benchmarkLinePoints()"></polyline>
-            </svg>
-          </div>
-        </div>
-
-        @if (benchmarkRows().length) {
-          <div class="tableWrap">
-            <table class="benchTable">
-              <thead>
-                <tr>
-                  <th>Threads</th>
-                  <th>Mean (ms)</th>
-                  <th>Std (ms)</th>
-                  <th>Runs</th>
-                </tr>
-              </thead>
-              <tbody>
-                @for (r of benchmarkRows(); track r.threads) {
-                  <tr>
-                    <td><code>{{ r.threads }}</code></td>
-                    <td>{{ r.mean }}</td>
-                    <td>{{ r.std }}</td>
-                    <td class="runsCell">
-                      <code>{{ r.runs.join(', ') }}</code>
-                    </td>
-                  </tr>
-                }
-              </tbody>
-            </table>
-          </div>
-        }
-      </div>
-    }
-  </section>
-</div>
-
-
-===== FILE: ./frontend/src/app/app.scss =====
-/* ===== FILE: ./frontend/src/app/app.scss ===== */
-.page {
-  max-width: 1200px;
-  margin: 0 auto;
-  padding: 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
-}
-
-.header {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-end;
-  gap: 12px;
-
-  h1 {
-    margin: 0;
-    font-size: 22px;
-  }
-
-  .sub {
-    margin: 6px 0 0 0;
-    color: #666;
-    font-size: 13px;
-  }
-
-  .pill {
-    background: #f3f3f3;
-    border: 1px solid #e5e5e5;
-    padding: 8px 10px;
-    border-radius: 999px;
-    font-size: 12px;
-    color: #333;
-
-    code {
-      background: transparent;
-      padding: 0;
-    }
-  }
-}
-
-.card {
-  background: #fff;
-  border: 1px solid #e7e7e7;
-  border-radius: 12px;
-  padding: 14px;
-  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.04);
-
-  h2 {
-    margin: 0 0 10px 0;
-    font-size: 16px;
-  }
-}
-
-.presetRow {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-  margin: 8px 0 10px 0;
-}
-
-.presetLabel {
-  font-size: 12px;
-  color: #666;
-}
-
-.presetBtn {
-  border: 1px solid #d3d3d3;
-  background: #f8f8f8;
-  border-radius: 999px;
-  padding: 6px 10px;
-  font-size: 12px;
-  cursor: pointer;
-
-  &:hover {
-    background: #f0f0f0;
-  }
-
-  &:focus-visible {
-    outline: 2px solid #333;
-    outline-offset: 2px;
-  }
-}
-
-.presetHint {
-  margin-left: 4px;
-}
-
-.grid {
-  display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  gap: 10px;
-
-  .endpoints {
-    grid-column: 1 / -1;
-  }
-}
-
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-
-  label {
-    font-size: 12px;
-    color: #666;
-  }
-
-  input,
-  textarea,
-  select {
-    border: 1px solid #dcdcdc;
-    border-radius: 10px;
-    padding: 8px 10px;
-    font-size: 13px;
-    outline: none;
-    background: #fff;
-  }
-
-  input:focus,
-  textarea:focus,
-  select:focus {
-    border-color: #b7b7b7;
-  }
-}
-
-.row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-top: 10px;
-}
-
-.grow {
-  flex: 1;
-}
-
-button {
-  border: 1px solid #d3d3d3;
-  background: #f8f8f8;
-  border-radius: 10px;
-  padding: 9px 12px;
-  font-size: 13px;
-  cursor: pointer;
-
-  &:hover {
-    background: #f0f0f0;
-  }
-
-  &:disabled {
-    opacity: 0.6;
-    cursor: not-allowed;
-  }
-
-  &:focus-visible {
-    outline: 2px solid #333;
-    outline-offset: 2px;
-  }
-}
-
-button.ghost {
-  background: transparent;
-}
-
-.datasetInfo {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 12px;
-
-  code {
-    background: #f3f3f3;
-    padding: 2px 6px;
-    border-radius: 8px;
-  }
-}
-
-.panels {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 14px;
-}
-
-.panelHead {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-
-  .actions {
-    display: flex;
-    gap: 8px;
-  }
-}
-
-.status {
-  margin-top: 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-
-  progress {
-    width: 100%;
-    height: 12px;
-  }
-}
-
-.progressMeta {
-  flex-wrap: wrap;
-
-  code {
-    background: #f3f3f3;
-    padding: 2px 6px;
-    border-radius: 8px;
-    font-size: 12px;
-  }
-}
-
-.badge {
-  font-size: 12px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  border: 1px solid #ddd;
-  background: #fafafa;
-}
-
-.badge.ok {
-  border-color: #b6e3c6;
-  background: #f0fff5;
-}
-
-.badge.err {
-  border-color: #f0b2b2;
-  background: #fff2f2;
-}
-
-.muted {
-  color: #777;
-  font-size: 12px;
-}
-
-.error {
-  margin-top: 10px;
-  border: 1px solid #f0b2b2;
-  background: #fff2f2;
-  border-radius: 10px;
-  padding: 10px;
-  font-size: 13px;
-}
-
-.result {
-  margin-top: 12px;
-}
-
-.kpis {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 10px;
-}
-
-.kpi {
-  border: 1px solid #ededed;
-  border-radius: 12px;
-  padding: 10px;
-
-  .k {
-    font-size: 12px;
-    color: #666;
-  }
-
-  .kSub {
-    margin-top: 2px;
-    font-size: 12px;
-    color: #777;
-  }
-
-  .v {
-    margin-top: 4px;
-    font-size: 16px;
-    font-weight: 600;
-  }
-}
-
-.charts {
-  margin-top: 12px;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
-}
-
-.chart {
-  border: 1px solid #ededed;
-  border-radius: 12px;
-  padding: 10px;
-
-  .chartTitle {
-    font-size: 12px;
-    color: #666;
-    margin-bottom: 8px;
-  }
-
-  svg {
-    width: 100%;
-    height: 120px;
-    display: block;
-    background: #fcfcfc;
-    border-radius: 10px;
-  }
-
-  polyline {
-    fill: none;
-    stroke: #333;
-    stroke-width: 2;
-  }
-}
-
-/* Benchmark specific */
-.benchGrid {
-  display: grid;
-  grid-template-columns: 2fr 1fr 1fr;
-  gap: 10px;
-  margin-top: 8px;
-}
-
-.benchThreads {
-  grid-column: 1 / -1;
-}
-
-.benchActions {
-  margin-top: 6px;
-  flex-wrap: wrap;
-}
-
-.speedupPill {
-  background: #f3f3f3;
-  border: 1px solid #e5e5e5;
-  padding: 6px 10px;
-  border-radius: 999px;
-  font-size: 12px;
-  color: #333;
-}
-
-.benchResult {
-  margin-top: 12px;
-}
-
-.benchCharts {
-  margin-top: 12px;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
-}
-
-.benchSvg {
-  background: #fcfcfc;
-  border-radius: 10px;
-}
-
-.benchSvg line {
-  stroke: #ddd;
-  stroke-width: 1;
-}
-
-.benchSvg rect {
-  fill: #eaeaea;
-  stroke: #cfcfcf;
-  stroke-width: 1;
-}
-
-.benchSvg polyline {
-  fill: none;
-  stroke: #333;
-  stroke-width: 2;
-}
-
-.benchSvg text {
-  font-size: 10px;
-  fill: #555;
-}
-
-.tableWrap {
-  margin-top: 12px;
-  overflow: auto;
-  border: 1px solid #ededed;
-  border-radius: 12px;
-}
-
-.benchTable {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 13px;
-
-  th,
-  td {
-    border-bottom: 1px solid #f0f0f0;
-    padding: 10px;
-    text-align: left;
-    white-space: nowrap;
-  }
-
-  thead th {
-    background: #fafafa;
-    font-size: 12px;
-    color: #666;
-    position: sticky;
-    top: 0;
-  }
-
-  .runsCell code {
-    white-space: normal;
-    word-break: break-word;
-    display: inline-block;
-    max-width: 520px;
-  }
-}
-/* Top endpoints/users lists */
-.topLists {
-  margin-top: 12px;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
-}
-
-.topCard {
-  border: 1px solid #ededed;
-  border-radius: 12px;
-  padding: 10px;
-  background: #fff;
-
-  ol {
-    margin: 8px 0 0 18px;
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    font-size: 13px;
-  }
-
-  li {
-    line-height: 1.2;
-  }
-
-  code {
-    background: #f3f3f3;
-    padding: 2px 6px;
-    border-radius: 8px;
-    font-size: 12px;
-  }
-}
-
-.topTitle {
-  font-size: 12px;
-  color: #666;
-}
+    meta_path.write_text(json.dumps(meta_payload, indent=2), encoding="utf-8")
+
+    for i in range(1, req.files_count + 1):
+        file_path = dataset_dir / f"file_{i:03d}.log"
+        with file_path.open("w", encoding="utf-8") as f:
+            for _ in range(req.lines_per_file):
+                # Timestamp increments by 1..20 ms
+                base_time = base_time + timedelta(milliseconds=rng.randint(1, 20))
+
+                # Level distribution
+                if rng.random() < req.error_rate:
+                    level = "ERROR"
+                else:
+                    level = "WARN" if rng.random() < 0.10 else "INFO"
+
+                endpoint = rng.choice(endpoints)
+
+                # Latency: mixture with a tail
+                if rng.random() < 0.90:
+                    latency_ms = rng.randint(10, 200)
+                else:
+                    latency_ms = rng.randint(200, 1200)
+
+                user_id = rng.randint(1, req.users_count)
+
+                f.write(f"{_iso_ts(base_time)}|{level}|{endpoint}|{latency_ms}|{user_id}\n")
+
+    return DatasetCreateResponse(
+        dataset_id=dataset_id,
+        files_count=req.files_count,
+        lines_per_file=req.lines_per_file,
+        total_lines=total_lines,
+        path=f"data/{dataset_id}",
+    )
+
+
+===== FILE: ./backend/app/services/benchmark.py =====
+from __future__ import annotations
+
+import statistics
+from typing import Dict, List
+
+from backend.app.models.schemas import (
+    BarChartData,
+    BenchmarkMode,
+    BenchmarkRequest,
+    BenchmarkResponse,
+    BenchmarkStats,
+    LineChartData,
+)
+from backend.app.services.analyzer_mono import analyze_dataset_mono
+from backend.app.services.analyzer_multi import analyze_dataset_multi
+
+
+def _mean_std(times_ms: List[float]) -> tuple[float, float]:
+    if not times_ms:
+        return 0.0, 0.0
+    mean = float(statistics.mean(times_ms))
+    std = float(statistics.stdev(times_ms)) if len(times_ms) >= 2 else 0.0
+    return mean, std
+
+
+def _stats(times_ms: List[float]) -> BenchmarkStats:
+    mean, std = _mean_std(times_ms)
+    return BenchmarkStats(mean_ms=mean, std_ms=std, runs_ms=[float(x) for x in times_ms])
+
+
+def run_benchmark(req: BenchmarkRequest) -> BenchmarkResponse:
+    # Normalize thread counts
+    thread_counts = sorted({int(x) for x in req.thread_counts if int(x) >= 1})
+    if not thread_counts:
+        thread_counts = [1, 2, 4, 8]
+
+    mode: BenchmarkMode = req.mode
+
+    mono_stats: BenchmarkStats | None = None
+    multi_by_threads: Dict[int, BenchmarkStats] = {}
+    line = LineChartData(thread_counts=[], means_ms=[], stds_ms=[])
+    bar = BarChartData(labels=[], means_ms=[], stds_ms=[])
+
+    if mode in ("mono", "both"):
+        times: List[float] = []
+        for _ in range(req.runs):
+            t_ms, _report = analyze_dataset_mono(req.dataset_id)
+            times.append(float(t_ms))
+        mono_stats = _stats(times)
+
+    if mode in ("multi", "both"):
+        for tc in thread_counts:
+            times: List[float] = []
+            for _ in range(req.runs):
+                t_ms, _report = analyze_dataset_multi(req.dataset_id, tc)
+                times.append(float(t_ms))
+            multi_by_threads[tc] = _stats(times)
+
+        # Plot-ready line chart: scalability
+        for tc in thread_counts:
+            st = multi_by_threads[tc]
+            line.thread_counts.append(tc)
+            line.means_ms.append(st.mean_ms)
+            line.stds_ms.append(st.std_ms)
+
+    # Plot-ready bar chart:
+    # If both, compare mono vs multi at max(thread_counts)
+    if mode == "mono" and mono_stats:
+        bar.labels = ["mono"]
+        bar.means_ms = [mono_stats.mean_ms]
+        bar.stds_ms = [mono_stats.std_ms]
+    elif mode == "multi" and multi_by_threads:
+        best_tc = max(thread_counts)
+        st = multi_by_threads[best_tc]
+        bar.labels = [f"multi({best_tc})"]
+        bar.means_ms = [st.mean_ms]
+        bar.stds_ms = [st.std_ms]
+    elif mode == "both" and mono_stats and multi_by_threads:
+        best_tc = max(thread_counts)
+        st = multi_by_threads[best_tc]
+        bar.labels = ["mono", f"multi({best_tc})"]
+        bar.means_ms = [mono_stats.mean_ms, st.mean_ms]
+        bar.stds_ms = [mono_stats.std_ms, st.std_ms]
+
+    return BenchmarkResponse(
+        mode=mode,
+        mono=mono_stats,
+        multi_by_threads=multi_by_threads,
+        bar_chart=bar,
+        line_chart=line,
+    )
+
+
+===== FILE: ./backend/app/services/analyzer_process.py =====
+from __future__ import annotations
+
+import multiprocessing as mp
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from pathlib import Path
+from typing import List, Tuple
+
+from backend.app.core.config import DATA_DIR
+from backend.app.models.schemas import AnalyzerReport
+from backend.app.services.analyzer_core import StatsAccumulator, parse_log_line
+from backend.app.utils.timing import Stopwatch
+
+
+def _dataset_path(dataset_id: str) -> Path:
+    p = DATA_DIR / dataset_id
+    if not p.exists() or not p.is_dir():
+        raise FileNotFoundError(f"Dataset not found: {p}")
+    return p
+
+
+def _analyze_one_file(fp_str: str) -> StatsAccumulator:
+    fp = Path(fp_str)
+    acc = StatsAccumulator()
+    with fp.open("r", encoding="utf-8") as f:
+        for line in f:
+            acc.add_record(parse_log_line(line))
+    return acc
+
+
+def analyze_dataset_process(dataset_id: str, process_count: int) -> Tuple[int, AnalyzerReport]:
+    """
+    Multi-process analysis (ProcessPool).
+    True parallelism for CPU-bound parsing (bypasses the GIL).
+    Returns: (timing_ms, report)
+    """
+    if process_count < 1:
+        raise ValueError("process_count must be >= 1")
+
+    ds_path = _dataset_path(dataset_id)
+    log_files: List[Path] = sorted(ds_path.glob("file_*.log"))
+    if not log_files:
+        raise FileNotFoundError(f"No log files found in dataset: {ds_path}")
+
+    sw = Stopwatch()
+    sw.start()
+
+    final_acc = StatsAccumulator()
+    workers = min(process_count, len(log_files))
+
+    ctx = mp.get_context("spawn")
+
+    with ProcessPoolExecutor(max_workers=workers, mp_context=ctx) as pool:
+        futures = [pool.submit(_analyze_one_file, str(fp)) for fp in log_files]
+        for fut in as_completed(futures):
+            part = fut.result()
+            final_acc.merge(part)
+
+    timing_ms = sw.stop().elapsed_ms
+    return timing_ms, final_acc.to_report()
+
+
+===== FILE: ./backend/app/services/__init__.py =====
+
+
+===== FILE: ./backend/app/services/job_manager.py =====
+from __future__ import annotations
+
+import json
+import multiprocessing as mp
+import threading
+import time
+import uuid
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Dict, Optional, Tuple
+
+from backend.app.core.config import DATA_DIR
+from backend.app.models.schemas import (
+    AnalyzerReport,
+    JobResultResponse,
+    JobState,
+    JobStatusResponse,
+    ResourceSample,
+)
+from backend.app.services.analyzer_core import StatsAccumulator, parse_log_line
+from backend.app.services.resource_monitor import ResourceMonitor
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _dataset_path(dataset_id: str) -> Path:
+    p = DATA_DIR / dataset_id
+    if not p.exists() or not p.is_dir():
+        raise FileNotFoundError(f"Dataset not found: {p}")
+    return p
+
+
+def _read_dataset_meta(ds_path: Path) -> dict:
+    meta_path = ds_path / "meta.json"
+    if not meta_path.exists():
+        return {}
+    try:
+        return json.loads(meta_path.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def _estimate_total_lines_fallback(meta: dict, log_files: list[Path]) -> int:
+    """
+    Fallback estimate when meta.json doesn't provide total_lines.
+    Prefer generator metadata (files_count * lines_per_file) if present.
+    Otherwise use a rough file-size heuristic (overestimates a bit to avoid early 100%).
+    """
+    try:
+        files_count = int(meta.get("files_count", 0))
+        lpf = int(meta.get("lines_per_file", 0))
+        if files_count > 0 and lpf > 0:
+            return max(0, files_count * lpf)
+    except Exception:
+        pass
+
+    # heuristic: assume ~70 bytes/line and overestimate by +15%
+    try:
+        total_bytes = sum(fp.stat().st_size for fp in log_files)
+        if total_bytes <= 0:
+            return 0
+        est = int((total_bytes / 70.0) * 1.15)
+        return max(0, est)
+    except Exception:
+        return 0
+
+
+def _compute_update_every_lines(total_lines_estimate: int, *, target_updates: int = 300) -> int:
+    """
+    Choose a progress update granularity.
+    - target_updates ≈ how many progress "ticks" we want.
+    - clamp to avoid extremely frequent locking.
+    """
+    if total_lines_estimate <= 0:
+        return 1_000
+    target_updates = max(50, int(target_updates))
+    return max(250, int(total_lines_estimate // target_updates))
+
+
+@dataclass
+class _Job:
+    job_id: str
+    state: JobState = "queued"
+
+    # progress
+    progress_percent: float = 0.0
+    processed_lines: int = 0
+    total_lines_estimate: int = 0
+
+    processed_files: int = 0
+    total_files: int = 0
+
+    # timing/status
+    started_at: Optional[str] = None
+    _start_monotonic: Optional[float] = None
+    timing_ms: int = 0
+
+    # output
+    report: Optional[AnalyzerReport] = None
+    error_message: Optional[str] = None
+    resource_samples: list[ResourceSample] = field(default_factory=list)
+
+    # context
+    mode: str = "mono"
+    dataset_id: str = ""
+    thread_count: int = 1
+    process_count: int = 1
+
+
+_jobs: Dict[str, _Job] = {}
+_lock = threading.Lock()
+
+
+def _set_running(job: _Job) -> None:
+    job.state = "running"
+    job.started_at = _now_iso()
+    job._start_monotonic = time.monotonic()
+    job.progress_percent = 0.0
+
+
+def _set_done(job: _Job, timing_ms: int, report: AnalyzerReport) -> None:
+    job.state = "done"
+    job.timing_ms = timing_ms
+    job.report = report
+    job.progress_percent = 100.0
+
+
+def _set_error(job: _Job, msg: str) -> None:
+    job.state = "error"
+    job.error_message = msg
+    job.progress_percent = 0.0
+
+
+def _elapsed_ms(job: _Job) -> int:
+    if job._start_monotonic is None:
+        return 0
+    return int(round((time.monotonic() - job._start_monotonic) * 1000))
+
+
+def _progress_update_locked(job: _Job) -> None:
+    if job.total_lines_estimate > 0:
+        job.progress_percent = min(100.0, (job.processed_lines / job.total_lines_estimate) * 100.0)
+    else:
+        # If we truly have no estimate, still show some progress via files.
+        if job.total_files > 0:
+            job.progress_percent = min(99.0, (job.processed_files / job.total_files) * 100.0)
+        else:
+            job.progress_percent = 0.0
+
+
+def _analyze_one_file(fp: Path) -> Tuple[StatsAccumulator, int]:
+    acc = StatsAccumulator()
+    lines = 0
+    with fp.open("r", encoding="utf-8") as f:
+        for line in f:
+            acc.add_record(parse_log_line(line))
+            lines += 1
+    return acc, lines
+
+
+def _analyze_one_file_return_acc(fp_str: str) -> StatsAccumulator:
+    fp = Path(fp_str)
+    acc = StatsAccumulator()
+    with fp.open("r", encoding="utf-8") as f:
+        for line in f:
+            acc.add_record(parse_log_line(line))
+    return acc
+
+
+def _run_mono(job_id: str) -> None:
+    with _lock:
+        job = _jobs[job_id]
+
+    monitor = ResourceMonitor(interval_s=0.2)
+
+    success = False
+    timing_ms = 0
+    report: Optional[AnalyzerReport] = None
+    err_msg: Optional[str] = None
+
+    estimate_from_meta = False
+
+    try:
+        ds_path = _dataset_path(job.dataset_id)
+        meta = _read_dataset_meta(ds_path)
+
+        log_files = sorted(ds_path.glob("file_*.log"))
+        if not log_files:
+            raise FileNotFoundError(f"No log files found in dataset: {ds_path}")
+
+        total_files = len(log_files)
+
+        total_lines_meta = int(meta.get("total_lines", 0)) if meta else 0
+        if total_lines_meta > 0:
+            total_lines_est = total_lines_meta
+            estimate_from_meta = True
+        else:
+            total_lines_est = _estimate_total_lines_fallback(meta, log_files)
+
+        update_every_lines = _compute_update_every_lines(total_lines_est, target_updates=250)
+
+        with _lock:
+            _set_running(job)
+            job.total_files = total_files
+            job.total_lines_estimate = max(0, total_lines_est)
+            job.processed_files = 0
+            job.processed_lines = 0
+            _progress_update_locked(job)
+
+        monitor.start()
+        t0 = time.perf_counter()
+
+        final_acc = StatsAccumulator()
+        processed_lines_local = 0
+        processed_files_local = 0
+
+        for fp in log_files:
+            with fp.open("r", encoding="utf-8") as f:
+                for line in f:
+                    final_acc.add_record(parse_log_line(line))
+                    processed_lines_local += 1
+
+                    if processed_lines_local % update_every_lines == 0:
+                        with _lock:
+                            job.processed_lines = processed_lines_local
+                            _progress_update_locked(job)
+
+            processed_files_local += 1
+            with _lock:
+                job.processed_files = processed_files_local
+                job.processed_lines = processed_lines_local
+                _progress_update_locked(job)
+
+        timing_ms = int(round((time.perf_counter() - t0) * 1000))
+        report = final_acc.to_report()
+        success = True
+
+    except Exception as e:
+        err_msg = str(e)
+
+    finally:
+        samples = monitor.stop()
+        with _lock:
+            job.resource_samples = samples
+            if success and report is not None:
+                # If estimate wasn't from meta, set total to the real final lines for accurate UI totals.
+                if not estimate_from_meta:
+                    job.total_lines_estimate = job.processed_lines
+                else:
+                    # ensure 100% at end
+                    job.processed_lines = max(job.processed_lines, job.total_lines_estimate)
+
+                _progress_update_locked(job)
+                _set_done(job, timing_ms, report)
+            else:
+                _set_error(job, err_msg or "Unknown error")
+
+
+def _run_multi(job_id: str) -> None:
+    with _lock:
+        job = _jobs[job_id]
+
+    monitor = ResourceMonitor(interval_s=0.2)
+
+    success = False
+    timing_ms = 0
+    report: Optional[AnalyzerReport] = None
+    err_msg: Optional[str] = None
+
+    estimate_from_meta = False
+
+    try:
+        ds_path = _dataset_path(job.dataset_id)
+        meta = _read_dataset_meta(ds_path)
+
+        log_files = sorted(ds_path.glob("file_*.log"))
+        if not log_files:
+            raise FileNotFoundError(f"No log files found in dataset: {ds_path}")
+
+        total_files = len(log_files)
+
+        total_lines_meta = int(meta.get("total_lines", 0)) if meta else 0
+        if total_lines_meta > 0:
+            total_lines_est = total_lines_meta
+            estimate_from_meta = True
+        else:
+            total_lines_est = _estimate_total_lines_fallback(meta, log_files)
+
+        update_every_lines = _compute_update_every_lines(total_lines_est, target_updates=600)
+
+        workers = min(max(1, job.thread_count), total_files)
+
+        with _lock:
+            _set_running(job)
+            job.total_files = total_files
+            job.total_lines_estimate = max(0, total_lines_est)
+            job.processed_files = 0
+            job.processed_lines = 0
+            _progress_update_locked(job)
+
+        progress_lock = threading.Lock()
+        processed_lines_shared = 0
+
+        last_emit_monotonic = 0.0
+        emit_every_s = 0.12
+
+        def report_progress(n: int) -> None:
+            nonlocal processed_lines_shared, last_emit_monotonic
+            if n <= 0:
+                return
+
+            now = time.monotonic()
+            should_emit = False
+
+            with progress_lock:
+                processed_lines_shared += n
+                current = processed_lines_shared
+                if (now - last_emit_monotonic) >= emit_every_s:
+                    last_emit_monotonic = now
+                    should_emit = True
+
+            if should_emit:
+                with _lock:
+                    job.processed_lines = current
+                    _progress_update_locked(job)
+
+        def analyze_file_with_progress(fp: Path) -> StatsAccumulator:
+            acc = StatsAccumulator()
+            chunk = 0
+
+            with fp.open("r", encoding="utf-8") as f:
+                for line in f:
+                    acc.add_record(parse_log_line(line))
+                    chunk += 1
+                    if chunk >= update_every_lines:
+                        report_progress(chunk)
+                        chunk = 0
+
+            if chunk > 0:
+                report_progress(chunk)
+
+            return acc
+
+        monitor.start()
+        t0 = time.perf_counter()
+
+        final_acc = StatsAccumulator()
+        processed_files_local = 0
+
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = [pool.submit(analyze_file_with_progress, fp) for fp in log_files]
+            for fut in as_completed(futures):
+                part = fut.result()
+                final_acc.merge(part)
+
+                processed_files_local += 1
+                with _lock:
+                    job.processed_files = processed_files_local
+                    _progress_update_locked(job)
+
+        with progress_lock:
+            final_lines = processed_lines_shared
+
+        with _lock:
+            job.processed_lines = final_lines
+            _progress_update_locked(job)
+
+        timing_ms = int(round((time.perf_counter() - t0) * 1000))
+        report = final_acc.to_report()
+        success = True
+
+    except Exception as e:
+        err_msg = str(e)
+
+    finally:
+        samples = monitor.stop()
+        with _lock:
+            job.resource_samples = samples
+            if success and report is not None:
+                if not estimate_from_meta:
+                    job.total_lines_estimate = job.processed_lines
+                else:
+                    job.processed_lines = max(job.processed_lines, job.total_lines_estimate)
+
+                _progress_update_locked(job)
+                _set_done(job, timing_ms, report)
+            else:
+                _set_error(job, err_msg or "Unknown error")
+
+
+def _run_process(job_id: str) -> None:
+    with _lock:
+        job = _jobs[job_id]
+
+    # include_children=True is the key for meaningful CPU/RAM charts in process mode
+    monitor = ResourceMonitor(interval_s=0.2, include_children=True)
+
+    success = False
+    timing_ms = 0
+    report: Optional[AnalyzerReport] = None
+    err_msg: Optional[str] = None
+
+    estimate_from_meta = False
+
+    try:
+        ds_path = _dataset_path(job.dataset_id)
+        meta = _read_dataset_meta(ds_path)
+
+        log_files = sorted(ds_path.glob("file_*.log"))
+        if not log_files:
+            raise FileNotFoundError(f"No log files found in dataset: {ds_path}")
+
+        total_files = len(log_files)
+
+        total_lines_meta = int(meta.get("total_lines", 0)) if meta else 0
+        if total_lines_meta > 0:
+            total_lines_est = total_lines_meta
+            estimate_from_meta = True
+        else:
+            total_lines_est = _estimate_total_lines_fallback(meta, log_files)
+
+        # For process mode, we usually update by completed files (cheap + stable).
+        # Use lines_per_file if present to estimate processed_lines smoothly.
+        lines_per_file_meta = 0
+        try:
+            lines_per_file_meta = int(meta.get("lines_per_file", 0)) if meta else 0
+        except Exception:
+            lines_per_file_meta = 0
+
+        avg_lines_per_file = 0
+        if total_files > 0 and total_lines_est > 0:
+            avg_lines_per_file = max(1, int(total_lines_est // total_files))
+
+        lines_per_file_est = lines_per_file_meta if lines_per_file_meta > 0 else avg_lines_per_file
+
+        workers = min(max(1, job.process_count), total_files)
+
+        with _lock:
+            _set_running(job)
+            job.total_files = total_files
+            job.total_lines_estimate = max(0, total_lines_est)
+            job.processed_files = 0
+            job.processed_lines = 0
+            _progress_update_locked(job)
+
+        monitor.start()
+        t0 = time.perf_counter()
+
+        final_acc = StatsAccumulator()
+        processed_files_local = 0
+
+        ctx = mp.get_context("spawn")
+
+        with ProcessPoolExecutor(max_workers=workers, mp_context=ctx) as pool:
+            futures = [pool.submit(_analyze_one_file_return_acc, str(fp)) for fp in log_files]
+
+            for fut in as_completed(futures):
+                part = fut.result()
+                final_acc.merge(part)
+
+                processed_files_local += 1
+
+                # Estimate processed_lines in a stable, monotonic way.
+                # (We can't cheaply stream per-line progress across processes.)
+                est_lines = 0
+                if job.total_lines_estimate > 0 and lines_per_file_est > 0:
+                    est_lines = min(job.total_lines_estimate, processed_files_local * lines_per_file_est)
+
+                with _lock:
+                    job.processed_files = processed_files_local
+                    if est_lines > 0:
+                        job.processed_lines = est_lines
+                    _progress_update_locked(job)
+
+        timing_ms = int(round((time.perf_counter() - t0) * 1000))
+        report = final_acc.to_report()
+        success = True
+
+    except Exception as e:
+        err_msg = str(e)
+
+    finally:
+        samples = monitor.stop()
+        with _lock:
+            job.resource_samples = samples
+            if success and report is not None:
+                # lock totals to real values if meta wasn't reliable
+                if not estimate_from_meta:
+                    job.total_lines_estimate = report.total_lines
+                job.processed_lines = max(job.processed_lines, job.total_lines_estimate)
+                _progress_update_locked(job)
+                _set_done(job, timing_ms, report)
+            else:
+                _set_error(job, err_msg or "Unknown error")
+
+
+def start_mono_job(dataset_id: str) -> str:
+    job_id = f"job_{uuid.uuid4().hex[:12]}"
+    job = _Job(job_id=job_id, mode="mono", dataset_id=dataset_id, thread_count=1, process_count=1)
+    with _lock:
+        _jobs[job_id] = job
+    threading.Thread(target=_run_mono, args=(job_id,), daemon=True).start()
+    return job_id
+
+
+def start_multi_job(dataset_id: str, thread_count: int) -> str:
+    if thread_count < 1:
+        raise ValueError("thread_count must be >= 1")
+    job_id = f"job_{uuid.uuid4().hex[:12]}"
+    job = _Job(job_id=job_id, mode="multi", dataset_id=dataset_id, thread_count=thread_count, process_count=1)
+    with _lock:
+        _jobs[job_id] = job
+    threading.Thread(target=_run_multi, args=(job_id,), daemon=True).start()
+    return job_id
+
+
+def start_process_job(dataset_id: str, process_count: int) -> str:
+    if process_count < 1:
+        raise ValueError("process_count must be >= 1")
+    job_id = f"job_{uuid.uuid4().hex[:12]}"
+    job = _Job(job_id=job_id, mode="process", dataset_id=dataset_id, thread_count=1, process_count=process_count)
+    with _lock:
+        _jobs[job_id] = job
+    threading.Thread(target=_run_process, args=(job_id,), daemon=True).start()
+    return job_id
+
+
+def get_status(job_id: str) -> JobStatusResponse:
+    with _lock:
+        job = _jobs.get(job_id)
+        if job is None:
+            raise KeyError(f"Job not found: {job_id}")
+
+        elapsed = job.timing_ms if job.state == "done" else _elapsed_ms(job)
+
+        return JobStatusResponse(
+            state=job.state,
+            progress_percent=job.progress_percent,
+            processed_lines=job.processed_lines,
+            total_lines=job.total_lines_estimate,
+            processed_files=job.processed_files,
+            total_files=job.total_files,
+            started_at=job.started_at,
+            elapsed_ms=elapsed,
+            error_message=job.error_message,
+        )
+
+
+def get_result(job_id: str) -> JobResultResponse:
+    with _lock:
+        job = _jobs.get(job_id)
+        if job is None:
+            raise KeyError(f"Job not found: {job_id}")
+        if job.state != "done" or job.report is None:
+            raise RuntimeError(f"Job not done: {job_id}")
+
+        return JobResultResponse(
+            timing_ms=job.timing_ms,
+            resource_samples=job.resource_samples,
+            report=job.report,
+        )
+
+
+===== FILE: ./backend/app/services/resource_monitor.py =====
+from __future__ import annotations
+
+import os
+import threading
+import time
+from typing import List, Optional
+
+import psutil
+
+from backend.app.models.schemas import ResourceSample
+
+
+class ResourceMonitor:
+    """
+    Samples CPU% and RSS memory over time.
+
+    - If include_children=False: samples only this process.
+    - If include_children=True: aggregates this process + all child processes.
+      (Useful for ProcessPool demos: otherwise CPU chart looks "too low".)
+    """
+
+    def __init__(self, interval_s: float = 0.2, *, include_children: bool = False) -> None:
+        if interval_s <= 0:
+            raise ValueError("interval_s must be > 0")
+        self._interval_s = interval_s
+        self._include_children = include_children
+        self._stop = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+        self._samples: List[ResourceSample] = []
+        self._t0: Optional[float] = None
+        self._proc = psutil.Process(os.getpid())
+
+    def start(self) -> None:
+        if self._thread is not None:
+            return
+        self._t0 = time.monotonic()
+
+        # Prime cpu_percent (first call is meaningless)
+        self._proc.cpu_percent(interval=None)
+
+        if self._include_children:
+            for ch in self._proc.children(recursive=True):
+                try:
+                    ch.cpu_percent(interval=None)
+                except psutil.NoSuchProcess:
+                    continue
+
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def stop(self) -> List[ResourceSample]:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=2.0)
+        return list(self._samples)
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            time.sleep(self._interval_s)
+
+            if self._t0 is None:
+                continue
+
+            t_ms = int(round((time.monotonic() - self._t0) * 1000))
+
+            cpu = 0.0
+            rss_bytes = 0
+
+            try:
+                cpu += float(self._proc.cpu_percent(interval=None))
+                rss_bytes += int(self._proc.memory_info().rss)
+            except psutil.NoSuchProcess:
+                cpu = 0.0
+                rss_bytes = 0
+
+            if self._include_children:
+                for ch in self._proc.children(recursive=True):
+                    try:
+                        cpu += float(ch.cpu_percent(interval=None))
+                        rss_bytes += int(ch.memory_info().rss)
+                    except psutil.NoSuchProcess:
+                        continue
+
+            rss_mb = float(rss_bytes) / (1024 * 1024)
+
+            self._samples.append(
+                ResourceSample(
+                    t_ms=t_ms,
+                    cpu_percent=cpu,
+                    rss_mb=rss_mb,
+                )
+            )
+
+
+===== FILE: ./backend/app/services/analyzer_core.py =====
+from __future__ import annotations
+
+import math
+from collections import Counter
+from dataclasses import dataclass, field
+from typing import Dict, Iterable, Tuple
+
+from backend.app.models.schemas import AnalyzerReport, NamedCount
+
+
+@dataclass(frozen=True)
+class LogRecord:
+    timestamp_iso: str
+    level: str
+    endpoint: str
+    latency_ms: int
+    user_id: int
+
+
+def parse_log_line(line: str) -> LogRecord:
+    """
+    Parse one log line with format:
+      timestamp_iso|level|endpoint|latency_ms|user_id
+    Raises ValueError if the line is invalid.
+    """
+    raw = line.strip()
+    if not raw:
+        raise ValueError("Empty log line")
+
+    parts = raw.split("|")
+    if len(parts) != 5:
+        raise ValueError(f"Invalid field count: expected 5, got {len(parts)}")
+
+    ts, level, endpoint, latency_s, user_s = parts
+
+    level = level.strip()
+    if level not in {"INFO", "WARN", "ERROR"}:
+        raise ValueError(f"Invalid level: {level!r}")
+
+    endpoint = endpoint.strip()
+    if not endpoint:
+        raise ValueError("Empty endpoint")
+
+    try:
+        latency_ms = int(latency_s)
+    except ValueError as e:
+        raise ValueError(f"Invalid latency_ms: {latency_s!r}") from e
+    if latency_ms < 0:
+        raise ValueError(f"Negative latency_ms: {latency_ms}")
+
+    try:
+        user_id = int(user_s)
+    except ValueError as e:
+        raise ValueError(f"Invalid user_id: {user_s!r}") from e
+    if user_id < 1:
+        raise ValueError(f"Invalid user_id (<1): {user_id}")
+
+    return LogRecord(
+        timestamp_iso=ts,
+        level=level,
+        endpoint=endpoint,
+        latency_ms=latency_ms,
+        user_id=user_id,
+    )
+
+
+def _p95_from_hist(latency_hist: Dict[int, int], total_latency_count: int) -> float:
+    """
+    Compute p95 using a discrete histogram of integer latencies.
+    Rank-based definition: smallest value v such that CDF(v) >= ceil(0.95 * N).
+    """
+    if total_latency_count <= 0:
+        return 0.0
+
+    target_rank = int(math.ceil(0.95 * total_latency_count))
+    cumulative = 0
+    for latency in sorted(latency_hist.keys()):
+        cumulative += latency_hist[latency]
+        if cumulative >= target_rank:
+            return float(latency)
+
+    # Fallback (shouldn't happen if hist/count consistent)
+    return float(max(latency_hist.keys())) if latency_hist else 0.0
+
+
+@dataclass
+class StatsAccumulator:
+    total_lines: int = 0
+    total_errors: int = 0
+
+    endpoint_counts: Counter[str] = field(default_factory=Counter)
+    user_counts: Counter[int] = field(default_factory=Counter)
+
+    latency_count: int = 0
+    latency_sum: int = 0
+    latency_min: int = 0
+    latency_hist: Dict[int, int] = field(default_factory=dict)
+
+    def add_record(self, rec: LogRecord) -> None:
+        self.total_lines += 1
+
+        if rec.level == "ERROR":
+            self.total_errors += 1
+
+        self.endpoint_counts[rec.endpoint] += 1
+        self.user_counts[rec.user_id] += 1
+
+        self.latency_count += 1
+        self.latency_sum += rec.latency_ms
+
+        if self.latency_count == 1:
+            self.latency_min = rec.latency_ms
+        else:
+            self.latency_min = min(self.latency_min, rec.latency_ms)
+
+        self.latency_hist[rec.latency_ms] = self.latency_hist.get(rec.latency_ms, 0) + 1
+
+    def merge(self, other: StatsAccumulator) -> None:
+        """
+        Merge 'other' into self (used for multi-thread local-stats + final merge).
+        """
+        self.total_lines += other.total_lines
+        self.total_errors += other.total_errors
+
+        self.endpoint_counts.update(other.endpoint_counts)
+        self.user_counts.update(other.user_counts)
+
+        if other.latency_count > 0:
+            if self.latency_count == 0:
+                self.latency_min = other.latency_min
+            else:
+                self.latency_min = min(self.latency_min, other.latency_min)
+
+        self.latency_count += other.latency_count
+        self.latency_sum += other.latency_sum
+
+        for latency, cnt in other.latency_hist.items():
+            self.latency_hist[latency] = self.latency_hist.get(latency, 0) + cnt
+
+    def to_report(self) -> AnalyzerReport:
+        if self.total_lines <= 0:
+            return AnalyzerReport(
+                total_lines=0,
+                total_errors=0,
+                error_rate=0.0,
+                top_5_endpoints_by_count=[],
+                top_5_users_by_count=[],
+                latency_min_ms=0,
+                latency_avg_ms=0.0,
+                latency_p95_ms=0.0,
+            )
+
+        error_rate = self.total_errors / self.total_lines
+
+        top_endpoints = [
+            NamedCount(name=name, count=count)
+            for name, count in self.endpoint_counts.most_common(5)
+        ]
+
+        top_users = [
+            NamedCount(name=str(uid), count=count)
+            for uid, count in self.user_counts.most_common(5)
+        ]
+
+        latency_avg = (self.latency_sum / self.latency_count) if self.latency_count > 0 else 0.0
+        latency_p95 = _p95_from_hist(self.latency_hist, self.latency_count)
+
+        return AnalyzerReport(
+            total_lines=self.total_lines,
+            total_errors=self.total_errors,
+            error_rate=float(error_rate),
+            top_5_endpoints_by_count=top_endpoints,
+            top_5_users_by_count=top_users,
+            latency_min_ms=int(self.latency_min) if self.latency_count > 0 else 0,
+            latency_avg_ms=float(latency_avg),
+            latency_p95_ms=float(latency_p95),
+        )
+
+
+def analyze_lines(lines: Iterable[str]) -> StatsAccumulator:
+    """
+    Convenience helper: analyze an iterable of lines into a StatsAccumulator.
+    """
+    acc = StatsAccumulator()
+    for line in lines:
+        acc.add_record(parse_log_line(line))
+    return acc
+
+
+===== FILE: ./backend/app/services/analyzer_mono.py =====
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Tuple
+
+from backend.app.core.config import DATA_DIR
+from backend.app.models.schemas import AnalyzerReport
+from backend.app.services.analyzer_core import StatsAccumulator, parse_log_line
+from backend.app.utils.timing import Stopwatch
+
+
+def _dataset_path(dataset_id: str) -> Path:
+    p = DATA_DIR / dataset_id
+    if not p.exists() or not p.is_dir():
+        raise FileNotFoundError(f"Dataset not found: {p}")
+    return p
+
+
+def analyze_dataset_mono(dataset_id: str) -> Tuple[int, AnalyzerReport]:
+    """
+    Sequential (mono-thread) analysis.
+    Returns: (timing_ms, report)
+    """
+    ds_path = _dataset_path(dataset_id)
+
+    sw = Stopwatch()
+    sw.start()
+
+    acc = StatsAccumulator()
+
+    log_files = sorted(ds_path.glob("file_*.log"))
+    if not log_files:
+        raise FileNotFoundError(f"No log files found in dataset: {ds_path}")
+
+    for fp in log_files:
+        with fp.open("r", encoding="utf-8") as f:
+            for line in f:
+                acc.add_record(parse_log_line(line))
+
+    timing_ms = sw.stop().elapsed_ms
+    return timing_ms, acc.to_report()
+
+
+===== FILE: ./backend/app/services/analyzer_multi.py =====
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+from typing import List, Tuple
+
+from backend.app.core.config import DATA_DIR
+from backend.app.models.schemas import AnalyzerReport
+from backend.app.services.analyzer_core import StatsAccumulator, parse_log_line
+from backend.app.utils.timing import Stopwatch
+
+
+def _dataset_path(dataset_id: str) -> Path:
+    p = DATA_DIR / dataset_id
+    if not p.exists() or not p.is_dir():
+        raise FileNotFoundError(f"Dataset not found: {p}")
+    return p
+
+
+def _analyze_one_file(fp: Path) -> StatsAccumulator:
+    acc = StatsAccumulator()
+    with fp.open("r", encoding="utf-8") as f:
+        for line in f:
+            acc.add_record(parse_log_line(line))
+    return acc
+
+
+def analyze_dataset_multi(dataset_id: str, thread_count: int) -> Tuple[int, AnalyzerReport]:
+    """
+    Multi-thread analysis (thread pool).
+    Strategy:
+      - each thread processes whole files into a LOCAL StatsAccumulator
+      - main thread merges all accumulators (no shared-state locks needed)
+    Returns: (timing_ms, report)
+    """
+    if thread_count < 1:
+        raise ValueError("thread_count must be >= 1")
+
+    ds_path = _dataset_path(dataset_id)
+    log_files: List[Path] = sorted(ds_path.glob("file_*.log"))
+    if not log_files:
+        raise FileNotFoundError(f"No log files found in dataset: {ds_path}")
+
+    sw = Stopwatch()
+    sw.start()
+
+    final_acc = StatsAccumulator()
+
+    # Use at most number of files to avoid useless extra threads
+    workers = min(thread_count, len(log_files))
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = [pool.submit(_analyze_one_file, fp) for fp in log_files]
+        for fut in as_completed(futures):
+            part = fut.result()
+            final_acc.merge(part)
+
+    timing_ms = sw.stop().elapsed_ms
+    return timing_ms, final_acc.to_report()
 
 

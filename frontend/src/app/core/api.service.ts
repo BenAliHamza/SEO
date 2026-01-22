@@ -1,3 +1,4 @@
+//===== FILE: ./frontend/src/app/core/api.service.ts =====
 import { Injectable } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Observable } from 'rxjs';
@@ -14,6 +15,8 @@ import {
   JobResultResponse,
   JobStartResponse,
   JobStatusResponse,
+  RaceDemoRequest,
+  RaceDemoResponse,
 } from './api.types';
 
 @Injectable({ providedIn: 'root' })
@@ -34,7 +37,6 @@ export class ApiService {
     return this.http.post<JobStartResponse>(`${this.baseUrl}/api/analyze/multi`, payload);
   }
 
-  // ✅ new: multi-process
   startProcess(payload: AnalyzeProcessRequest): Observable<JobStartResponse> {
     return this.http.post<JobStartResponse>(`${this.baseUrl}/api/analyze/process`, payload);
   }
@@ -49,5 +51,9 @@ export class ApiService {
 
   runBenchmark(req: BenchmarkRequest): Observable<BenchmarkResponse> {
     return this.http.post<BenchmarkResponse>(`${this.baseUrl}/api/benchmark`, req);
+  }
+
+  runRaceDemo(req: RaceDemoRequest): Observable<RaceDemoResponse> {
+    return this.http.post<RaceDemoResponse>(`${this.baseUrl}/api/race-demo`, req);
   }
 }

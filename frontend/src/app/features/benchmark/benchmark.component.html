@@ -2,7 +2,7 @@
   <div class="head">
     <h2>Benchmark</h2>
     <p class="sub">
-      Run N times, compute mean/std, and compare mono vs multi (scalability by thread count).
+      Run N times, compute mean/std, and compare mono vs threads vs processes (scalability by worker count).
     </p>
   </div>
 
@@ -26,15 +26,23 @@
     <div class="field">
       <label for="mode">Mode</label>
       <select id="mode" formControlName="mode">
+        <option value="all">all</option>
         <option value="both">both</option>
         <option value="mono">mono</option>
         <option value="multi">multi</option>
+        <option value="process">process</option>
       </select>
     </div>
 
     <div class="field wide">
       <label for="tc">Thread counts</label>
       <input id="tc" placeholder="1,2,4,8" formControlName="thread_counts_text" />
+      <div class="hint">Comma/space separated. Example: 1,2,4,8</div>
+    </div>
+
+    <div class="field wide">
+      <label for="pc">Process counts</label>
+      <input id="pc" placeholder="1,2,4,8" formControlName="process_counts_text" />
       <div class="hint">Comma/space separated. Example: 1,2,4,8</div>
     </div>
 
@@ -61,7 +69,7 @@
         </div>
 
         <div class="kpi">
-          <div class="k">Best multi (threads)</div>
+          <div class="k">Best threads</div>
           <div class="v">
             @if (bestMulti(); as best) {
               <code>{{ best.threadCount }}</code>
@@ -72,9 +80,9 @@
         </div>
 
         <div class="kpi">
-          <div class="k">Speedup (mono / best multi)</div>
+          <div class="k">Threads speedup</div>
           <div class="v">
-            @if (speedupBest(); as s) {
+            @if (speedupBestThreads(); as s) {
               <code>{{ s.toFixed(2) }}x</code>
             } @else {
               <span class="muted">—</span>
@@ -83,9 +91,42 @@
         </div>
 
         <div class="kpi">
-          <div class="k">Efficiency (speedup / threads)</div>
+          <div class="k">Threads efficiency</div>
           <div class="v">
-            @if (efficiencyBest(); as e) {
+            @if (efficiencyBestThreads(); as e) {
+              <code>{{ (e * 100).toFixed(0) }}%</code>
+            } @else {
+              <span class="muted">—</span>
+            }
+          </div>
+        </div>
+
+        <div class="kpi">
+          <div class="k">Best processes</div>
+          <div class="v">
+            @if (bestProcess(); as best) {
+              <code>{{ best.processCount }}</code>
+            } @else {
+              <span class="muted">—</span>
+            }
+          </div>
+        </div>
+
+        <div class="kpi">
+          <div class="k">Process speedup</div>
+          <div class="v">
+            @if (speedupBestProcess(); as s) {
+              <code>{{ s.toFixed(2) }}x</code>
+            } @else {
+              <span class="muted">—</span>
+            }
+          </div>
+        </div>
+
+        <div class="kpi">
+          <div class="k">Process efficiency</div>
+          <div class="v">
+            @if (efficiencyBestProcess(); as e) {
               <code>{{ (e * 100).toFixed(0) }}%</code>
             } @else {
               <span class="muted">—</span>
@@ -94,33 +135,23 @@
         </div>
       </div>
 
-      <!-- Charts -->
       <div class="charts">
         <div class="chart cardish">
-          <div class="chartTitle">Bar — mono vs multi(best)</div>
+          <div class="chartTitle">Bar — summary</div>
 
-          <svg
-            class="svg"
-            [attr.viewBox]="'0 0 ' + BAR_W + ' ' + BAR_H"
-            aria-label="Bar chart"
-            role="img"
-          >
-            <!-- horizontal grid + y labels -->
+          <svg class="svg" [attr.viewBox]="'0 0 ' + BAR_W + ' ' + BAR_H" aria-label="Bar chart" role="img">
             @for (t of barTicks(); track t.y) {
               <line class="gridLine" x1="44" [attr.y1]="t.y" [attr.x2]="BAR_W - 16" [attr.y2]="t.y"></line>
               <text class="axisText" x="8" [attr.y]="t.y + 4">{{ t.value.toFixed(0) }}</text>
             }
 
-            <!-- bars -->
             @for (b of barItems(); track b.label) {
               <rect class="bar" [attr.x]="b.x" [attr.y]="b.y" [attr.width]="b.w" [attr.height]="b.h"></rect>
 
-              <!-- error bar -->
               <line class="errLine" [attr.x1]="b.x + b.w / 2" [attr.y1]="b.errY1" [attr.x2]="b.x + b.w / 2" [attr.y2]="b.errY2"></line>
               <line class="errCap" [attr.x1]="b.x + b.w / 2 - 6" [attr.y1]="b.errY1" [attr.x2]="b.x + b.w / 2 + 6" [attr.y2]="b.errY1"></line>
               <line class="errCap" [attr.x1]="b.x + b.w / 2 - 6" [attr.y1]="b.errY2" [attr.x2]="b.x + b.w / 2 + 6" [attr.y2]="b.errY2"></line>
 
-              <!-- x label -->
               <text class="axisText" [attr.x]="b.x + b.w / 2" [attr.y]="BAR_H - 18" text-anchor="middle">
                 {{ b.label }}
               </text>
@@ -128,32 +159,24 @@
           </svg>
 
           <div class="legend">
-            <span><strong>mean</strong> with <strong>±std</strong> (10 runs recommended)</span>
+            <span><strong>mean</strong> with <strong>±std</strong></span>
           </div>
         </div>
 
         <div class="chart cardish">
-          <div class="chartTitle">Line — scalability (threads → mean ms)</div>
+          <div class="chartTitle">Line — threads scalability (workers → mean ms)</div>
 
-          <svg
-            class="svg"
-            [attr.viewBox]="'0 0 ' + LINE_W + ' ' + LINE_H"
-            aria-label="Line chart"
-            role="img"
-          >
-            <!-- horizontal grid + y labels -->
-            @for (t of lineTicks(); track t.y) {
+          <svg class="svg" [attr.viewBox]="'0 0 ' + LINE_W + ' ' + LINE_H" aria-label="Threads line chart" role="img">
+            @for (t of threadLineTicks(); track t.y) {
               <line class="gridLine" x1="44" [attr.y1]="t.y" [attr.x2]="LINE_W - 16" [attr.y2]="t.y"></line>
               <text class="axisText" x="8" [attr.y]="t.y + 4">{{ t.value.toFixed(0) }}</text>
             }
 
-            <!-- polyline -->
-            @if (linePolyline()) {
-              <polyline class="line" [attr.points]="linePolyline()"></polyline>
+            @if (threadLinePolyline()) {
+              <polyline class="line" [attr.points]="threadLinePolyline()"></polyline>
             }
 
-            <!-- points + error bars + x labels -->
-            @for (p of lineItems(); track p.threadCount) {
+            @for (p of threadLineItems(); track p.workerCount) {
               <line class="errLine" [attr.x1]="p.x" [attr.y1]="p.errY1" [attr.x2]="p.x" [attr.y2]="p.errY2"></line>
               <line class="errCap" [attr.x1]="p.x - 6" [attr.y1]="p.errY1" [attr.x2]="p.x + 6" [attr.y2]="p.errY1"></line>
               <line class="errCap" [attr.x1]="p.x - 6" [attr.y1]="p.errY2" [attr.x2]="p.x + 6" [attr.y2]="p.errY2"></line>
@@ -161,13 +184,44 @@
               <circle class="pt" [attr.cx]="p.x" [attr.cy]="p.y" r="3"></circle>
 
               <text class="axisText" [attr.x]="p.x" [attr.y]="LINE_H - 18" text-anchor="middle">
-                {{ p.threadCount }}
+                {{ p.workerCount }}
               </text>
             }
           </svg>
 
           <div class="legend">
             <span>x-axis = threads, y-axis = mean time (ms)</span>
+          </div>
+        </div>
+
+        <div class="chart cardish">
+          <div class="chartTitle">Line — processes scalability (workers → mean ms)</div>
+
+          <svg class="svg" [attr.viewBox]="'0 0 ' + LINE_W + ' ' + LINE_H" aria-label="Processes line chart" role="img">
+            @for (t of processLineTicks(); track t.y) {
+              <line class="gridLine" x1="44" [attr.y1]="t.y" [attr.x2]="LINE_W - 16" [attr.y2]="t.y"></line>
+              <text class="axisText" x="8" [attr.y]="t.y + 4">{{ t.value.toFixed(0) }}</text>
+            }
+
+            @if (processLinePolyline()) {
+              <polyline class="line" [attr.points]="processLinePolyline()"></polyline>
+            }
+
+            @for (p of processLineItems(); track p.workerCount) {
+              <line class="errLine" [attr.x1]="p.x" [attr.y1]="p.errY1" [attr.x2]="p.x" [attr.y2]="p.errY2"></line>
+              <line class="errCap" [attr.x1]="p.x - 6" [attr.y1]="p.errY1" [attr.x2]="p.x + 6" [attr.y2]="p.errY1"></line>
+              <line class="errCap" [attr.x1]="p.x - 6" [attr.y1]="p.errY2" [attr.x2]="p.x + 6" [attr.y2]="p.errY2"></line>
+
+              <circle class="pt" [attr.cx]="p.x" [attr.cy]="p.y" r="3"></circle>
+
+              <text class="axisText" [attr.x]="p.x" [attr.y]="LINE_H - 18" text-anchor="middle">
+                {{ p.workerCount }}
+              </text>
+            }
+          </svg>
+
+          <div class="legend">
+            <span>x-axis = processes, y-axis = mean time (ms)</span>
           </div>
         </div>
       </div>
@@ -183,10 +237,10 @@
       }
 
       <div class="block">
-        <h3>Multi by threads</h3>
+        <h3>Threads by workers</h3>
 
         @if (multiRows().length === 0) {
-          <div class="muted">No multi results in response.</div>
+          <div class="muted">No thread results in response.</div>
         } @else {
           <div class="table">
             <div class="tr headRow">
@@ -200,6 +254,48 @@
             @for (row of multiRows(); track row.threadCount) {
               <div class="tr">
                 <div class="td"><code>{{ row.threadCount }}</code></div>
+                <div class="td"><code>{{ row.stats.mean_ms.toFixed(2) }}</code></div>
+                <div class="td"><code>{{ row.stats.std_ms.toFixed(2) }}</code></div>
+
+                <div class="td">
+                  @if (row.speedup !== null) {
+                    <code>{{ row.speedup.toFixed(2) }}x</code>
+                  } @else {
+                    <span class="muted">—</span>
+                  }
+                </div>
+
+                <div class="td">
+                  @if (row.efficiency !== null) {
+                    <code>{{ (row.efficiency * 100).toFixed(0) }}%</code>
+                  } @else {
+                    <span class="muted">—</span>
+                  }
+                </div>
+              </div>
+            }
+          </div>
+        }
+      </div>
+
+      <div class="block">
+        <h3>Processes by workers</h3>
+
+        @if (processRows().length === 0) {
+          <div class="muted">No process results in response.</div>
+        } @else {
+          <div class="table">
+            <div class="tr headRow">
+              <div class="th">Processes</div>
+              <div class="th">Mean (ms)</div>
+              <div class="th">Std (ms)</div>
+              <div class="th">Speedup</div>
+              <div class="th">Efficiency</div>
+            </div>
+
+            @for (row of processRows(); track row.processCount) {
+              <div class="tr">
+                <div class="td"><code>{{ row.processCount }}</code></div>
                 <div class="td"><code>{{ row.stats.mean_ms.toFixed(2) }}</code></div>
                 <div class="td"><code>{{ row.stats.std_ms.toFixed(2) }}</code></div>
 

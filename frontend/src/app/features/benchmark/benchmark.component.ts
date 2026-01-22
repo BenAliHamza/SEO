@@ -1,3 +1,4 @@
+//===== FILE: ./frontend/src/app/features/benchmark/benchmark.component.ts =====
 import {
   ChangeDetectionStrategy,
   Component,
@@ -17,8 +18,15 @@ import type { BenchmarkMode, BenchmarkRequest, BenchmarkResponse, BenchmarkStats
 type MultiRow = {
   threadCount: number;
   stats: BenchmarkStats;
-  speedup: number | null;     // mono_mean / multi_mean
-  efficiency: number | null;  // speedup / threads
+  speedup: number | null; // mono_mean / multi_mean
+  efficiency: number | null; // speedup / threads
+};
+
+type ProcRow = {
+  processCount: number;
+  stats: BenchmarkStats;
+  speedup: number | null; // mono_mean / process_mean
+  efficiency: number | null; // speedup / processes
 };
 
 type SvgTick = { y: number; value: number };
@@ -36,7 +44,7 @@ type BarItem = {
 };
 
 type LineItem = {
-  threadCount: number;
+  workerCount: number;
   mean: number;
   std: number;
   x: number;
@@ -57,14 +65,14 @@ export class BenchmarkComponent {
   private readonly api = inject(ApiService);
   private readonly destroyRef = inject(DestroyRef);
 
-  // Signal input (Angular new syntax)
   readonly datasetId = input<string | null>(null);
 
   readonly form = new FormGroup({
     dataset_id: new FormControl('', { nonNullable: true, validators: [Validators.required] }),
     runs: new FormControl(10, { nonNullable: true, validators: [Validators.required, Validators.min(1)] }),
-    mode: new FormControl<BenchmarkMode>('both', { nonNullable: true, validators: [Validators.required] }),
+    mode: new FormControl<BenchmarkMode>('all', { nonNullable: true, validators: [Validators.required] }),
     thread_counts_text: new FormControl('1,2,4,8', { nonNullable: true, validators: [Validators.required] }),
+    process_counts_text: new FormControl('1,2,4,8', { nonNullable: true, validators: [Validators.required] }),
   });
 
   readonly isRunning = signal(false);
@@ -88,8 +96,28 @@ export class BenchmarkComponent {
 
     return baseRows.map((r) => {
       const m = r.stats.mean_ms;
-      const speedup = monoMean && m > 0 ? monoMean / m : null;
+      const speedup = monoMean !== null && m > 0 ? monoMean / m : null;
       const efficiency = speedup !== null && r.threadCount > 0 ? speedup / r.threadCount : null;
+      return { ...r, speedup, efficiency };
+    });
+  });
+
+  readonly processRows = computed<ProcRow[]>(() => {
+    const res = this.result();
+    if (!res) return [];
+
+    const monoMean = res.mono?.mean_ms ?? null;
+
+    const entries = Object.entries(res.process_by_workers ?? {});
+    const baseRows = entries
+      .map(([k, stats]) => ({ processCount: Number(k), stats }))
+      .filter((r) => Number.isFinite(r.processCount))
+      .sort((a, b) => a.processCount - b.processCount);
+
+    return baseRows.map((r) => {
+      const m = r.stats.mean_ms;
+      const speedup = monoMean !== null && m > 0 ? monoMean / m : null;
+      const efficiency = speedup !== null && r.processCount > 0 ? speedup / r.processCount : null;
       return { ...r, speedup, efficiency };
     });
   });
@@ -100,23 +128,26 @@ export class BenchmarkComponent {
     return rows[rows.length - 1];
   });
 
-  readonly speedupBest = computed(() => {
-    const best = this.bestMulti();
-    return best?.speedup ?? null;
+  readonly bestProcess = computed(() => {
+    const rows = this.processRows();
+    if (!rows.length) return null;
+    return rows[rows.length - 1];
   });
 
-  readonly efficiencyBest = computed(() => {
-    const best = this.bestMulti();
-    return best?.efficiency ?? null;
-  });
+  readonly speedupBestThreads = computed(() => this.bestMulti()?.speedup ?? null);
+  readonly efficiencyBestThreads = computed(() => this.bestMulti()?.efficiency ?? null);
+
+  readonly speedupBestProcess = computed(() => this.bestProcess()?.speedup ?? null);
+  readonly efficiencyBestProcess = computed(() => this.bestProcess()?.efficiency ?? null);
 
   // ---- Chart sizing ----
   readonly BAR_W = 520;
   readonly BAR_H = 220;
+
   readonly LINE_W = 520;
   readonly LINE_H = 220;
 
-  // ---- Bar chart (mono vs multi(best tc)) ----
+  // ---- Bar chart (backend-provided labels/means/stds) ----
   readonly barMax = computed(() => {
     const res = this.result();
     if (!res) return 1;
@@ -135,12 +166,8 @@ export class BenchmarkComponent {
   });
 
   readonly barTicks = computed<SvgTick[]>(() => {
-    // 4 ticks: 0%, 25%, 50%, 75%, 100%
-    const W = this.BAR_W;
     const H = this.BAR_H;
 
-    const padL = 44;
-    const padR = 16;
     const padT = 16;
     const padB = 44;
 
@@ -217,15 +244,14 @@ export class BenchmarkComponent {
     return items;
   });
 
-  // ---- Line chart (scalability) ----
-  readonly lineMax = computed(() => {
+  // ---- Line chart (threads scalability) ----
+  readonly threadLineMax = computed(() => {
     const res = this.result();
     if (!res) return 1;
 
-    // Prefer backend line_chart if provided; else build from multiRows
-    const tc = res.line_chart?.thread_counts?.length ? res.line_chart.thread_counts : this.multiRows().map(r => r.threadCount);
-    const means = res.line_chart?.means_ms?.length ? res.line_chart.means_ms : this.multiRows().map(r => r.stats.mean_ms);
-    const stds = res.line_chart?.stds_ms?.length ? res.line_chart.stds_ms : this.multiRows().map(r => r.stats.std_ms);
+    const tc = res.line_chart?.thread_counts?.length ? res.line_chart.thread_counts : this.multiRows().map((r) => r.threadCount);
+    const means = res.line_chart?.means_ms?.length ? res.line_chart.means_ms : this.multiRows().map((r) => r.stats.mean_ms);
+    const stds = res.line_chart?.stds_ms?.length ? res.line_chart.stds_ms : this.multiRows().map((r) => r.stats.std_ms);
 
     let mx = 1;
     for (let i = 0; i < tc.length; i++) {
@@ -236,17 +262,14 @@ export class BenchmarkComponent {
     return mx;
   });
 
-  readonly lineTicks = computed<SvgTick[]>(() => {
-    const W = this.LINE_W;
+  readonly threadLineTicks = computed<SvgTick[]>(() => {
     const H = this.LINE_H;
 
-    const padL = 44;
-    const padR = 16;
     const padT = 16;
     const padB = 44;
 
     const plotH = H - padT - padB;
-    const maxV = this.lineMax();
+    const maxV = this.threadLineMax();
 
     const ticks: SvgTick[] = [];
     const steps = 4;
@@ -259,11 +282,11 @@ export class BenchmarkComponent {
     return ticks;
   });
 
-  readonly lineItems = computed<LineItem[]>(() => {
+  readonly threadLineItems = computed<LineItem[]>(() => {
     const res = this.result();
     if (!res) return [];
 
-    const threads =
+    const workers =
       res.line_chart?.thread_counts?.length ? res.line_chart.thread_counts : this.multiRows().map((r) => r.threadCount);
     const means =
       res.line_chart?.means_ms?.length ? res.line_chart.means_ms : this.multiRows().map((r) => r.stats.mean_ms);
@@ -281,14 +304,14 @@ export class BenchmarkComponent {
     const plotW = W - padL - padR;
     const plotH = H - padT - padB;
 
-    const maxV = this.lineMax();
-    const n = threads.length;
+    const maxV = this.threadLineMax();
+    const n = workers.length;
 
     if (n === 0) return [];
 
     const items: LineItem[] = [];
     for (let i = 0; i < n; i++) {
-      const threadCount = Number(threads[i] ?? 0);
+      const workerCount = Number(workers[i] ?? 0);
       const mean = Number(means[i] ?? 0);
       const std = Number(stds[i] ?? 0);
 
@@ -300,20 +323,126 @@ export class BenchmarkComponent {
       const errY1 = padT + (plotH - (errTop / maxV) * plotH);
       const errY2 = padT + (plotH - (errBot / maxV) * plotH);
 
-      items.push({ threadCount, mean, std, x, y, errY1, errY2 });
+      items.push({ workerCount, mean, std, x, y, errY1, errY2 });
     }
 
     return items;
   });
 
-  readonly linePolyline = computed(() => {
-    const items = this.lineItems();
+  readonly threadLinePolyline = computed(() => {
+    const items = this.threadLineItems();
+    if (items.length < 2) return '';
+    return items.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+  });
+
+  // ---- Line chart (process scalability) ----
+  readonly processLineMax = computed(() => {
+    const res = this.result();
+    if (!res) return 1;
+
+    const wc = res.process_line_chart?.thread_counts?.length
+      ? res.process_line_chart.thread_counts
+      : this.processRows().map((r) => r.processCount);
+
+    const means = res.process_line_chart?.means_ms?.length
+      ? res.process_line_chart.means_ms
+      : this.processRows().map((r) => r.stats.mean_ms);
+
+    const stds = res.process_line_chart?.stds_ms?.length
+      ? res.process_line_chart.stds_ms
+      : this.processRows().map((r) => r.stats.std_ms);
+
+    let mx = 1;
+    for (let i = 0; i < wc.length; i++) {
+      const mean = Number(means[i] ?? 0);
+      const std = Number(stds[i] ?? 0);
+      mx = Math.max(mx, mean + std);
+    }
+    return mx;
+  });
+
+  readonly processLineTicks = computed<SvgTick[]>(() => {
+    const H = this.LINE_H;
+
+    const padT = 16;
+    const padB = 44;
+
+    const plotH = H - padT - padB;
+    const maxV = this.processLineMax();
+
+    const ticks: SvgTick[] = [];
+    const steps = 4;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const value = maxV * t;
+      const y = padT + (1 - t) * plotH;
+      ticks.push({ y, value });
+    }
+    return ticks;
+  });
+
+  readonly processLineItems = computed<LineItem[]>(() => {
+    const res = this.result();
+    if (!res) return [];
+
+    const workers =
+      res.process_line_chart?.thread_counts?.length
+        ? res.process_line_chart.thread_counts
+        : this.processRows().map((r) => r.processCount);
+
+    const means =
+      res.process_line_chart?.means_ms?.length
+        ? res.process_line_chart.means_ms
+        : this.processRows().map((r) => r.stats.mean_ms);
+
+    const stds =
+      res.process_line_chart?.stds_ms?.length
+        ? res.process_line_chart.stds_ms
+        : this.processRows().map((r) => r.stats.std_ms);
+
+    const W = this.LINE_W;
+    const H = this.LINE_H;
+
+    const padL = 44;
+    const padR = 16;
+    const padT = 16;
+    const padB = 44;
+
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+
+    const maxV = this.processLineMax();
+    const n = workers.length;
+
+    if (n === 0) return [];
+
+    const items: LineItem[] = [];
+    for (let i = 0; i < n; i++) {
+      const workerCount = Number(workers[i] ?? 0);
+      const mean = Number(means[i] ?? 0);
+      const std = Number(stds[i] ?? 0);
+
+      const x = n === 1 ? padL + plotW / 2 : padL + (i / (n - 1)) * plotW;
+      const y = padT + (plotH - (mean / maxV) * plotH);
+
+      const errTop = mean + std;
+      const errBot = Math.max(0, mean - std);
+      const errY1 = padT + (plotH - (errTop / maxV) * plotH);
+      const errY2 = padT + (plotH - (errBot / maxV) * plotH);
+
+      items.push({ workerCount, mean, std, x, y, errY1, errY2 });
+    }
+
+    return items;
+  });
+
+  readonly processLinePolyline = computed(() => {
+    const items = this.processLineItems();
     if (items.length < 2) return '';
     return items.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
   });
 
   constructor() {
-    // If parent provides datasetId, auto-fill it (only if input field is empty)
     effect(() => {
       const incoming = this.datasetId();
       if (!incoming) return;
@@ -336,13 +465,15 @@ export class BenchmarkComponent {
 
     const v = this.form.getRawValue();
     const datasetId = v.dataset_id.trim();
-    const threadCounts = this.parseThreadCounts(v.thread_counts_text);
+    const threadCounts = this.parseCounts(v.thread_counts_text);
+    const processCounts = this.parseCounts(v.process_counts_text);
 
     const req: BenchmarkRequest = {
       dataset_id: datasetId,
       runs: v.runs,
       mode: v.mode,
       thread_counts: threadCounts,
+      process_counts: processCounts,
     };
 
     this.isRunning.set(true);
@@ -368,7 +499,7 @@ export class BenchmarkComponent {
   }
 
   // ---- helpers ----
-  private parseThreadCounts(text: string): number[] {
+  private parseCounts(text: string): number[] {
     const parts = text
       .split(/[\s,;]+/g)
       .map((x) => x.trim())

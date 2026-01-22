@@ -1,3 +1,4 @@
+//===== FILE: ./frontend/src/app/core/api.types.ts =====
 export type JobState = 'queued' | 'running' | 'done' | 'error';
 
 export interface DatasetCreateRequest {
@@ -28,7 +29,7 @@ export interface AnalyzeMultiRequest {
 
 /**
  * Multi-process analysis.
- * Assumption (based on our backend change): POST /api/analyze/process
+ * POST /api/analyze/process
  * payload: { dataset_id, process_count }
  */
 export interface AnalyzeProcessRequest {
@@ -45,7 +46,6 @@ export interface JobStatusResponse {
   progress_percent: number; // 0..100
 
   processed_lines: number;
-  // matches backend: total_lines_estimate
   total_lines: number;
 
   processed_files: number;
@@ -86,12 +86,13 @@ export interface JobResultResponse {
   report: AnalyzerReport;
 }
 
-export type BenchmarkMode = 'mono' | 'multi' | 'both';
+export type BenchmarkMode = 'mono' | 'multi' | 'process' | 'both' | 'all';
 
 export interface BenchmarkRequest {
   dataset_id: string;
   runs?: number;
   thread_counts: number[];
+  process_counts: number[];
   mode: BenchmarkMode;
 }
 
@@ -116,8 +117,36 @@ export interface LineChartData {
 export interface BenchmarkResponse {
   mode: BenchmarkMode;
   mono?: BenchmarkStats | null;
+
   // backend returns JSON object keys as strings ("1","2","4"...)
   multi_by_threads: Record<string, BenchmarkStats>;
+  process_by_workers: Record<string, BenchmarkStats>;
+
   bar_chart: BarChartData;
+
+  // threads scalability
   line_chart: LineChartData;
+
+  // process scalability
+  process_line_chart: LineChartData;
+}
+
+export interface RaceDemoRequest {
+  thread_count: number;
+  iterations: number;
+  yield_every: number;
+}
+
+export interface RaceDemoCaseResult {
+  value: number;
+  timing_ms: number;
+}
+
+export interface RaceDemoResponse {
+  thread_count: number;
+  iterations: number;
+  yield_every: number;
+  expected: number;
+  buggy: RaceDemoCaseResult;
+  fixed: RaceDemoCaseResult;
 }

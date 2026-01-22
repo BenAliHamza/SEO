@@ -1,0 +1,73 @@
+<section class="card">
+  <div class="head">
+    <h2>Race condition demo</h2>
+    <p class="sub">Shared counter: buggy (no lock) vs fixed (lock).</p>
+  </div>
+
+  <form class="grid" [formGroup]="form" (ngSubmit)="run()">
+    <div class="field">
+      <label for="tc">Threads</label>
+      <input id="tc" type="number" min="1" formControlName="thread_count" />
+    </div>
+
+    <div class="field">
+      <label for="it">Iterations / thread</label>
+      <input id="it" type="number" min="1" formControlName="iterations" />
+    </div>
+
+    <div class="field">
+      <label for="ye">Yield every</label>
+      <input id="ye" type="number" min="0" formControlName="yield_every" />
+    </div>
+
+    <div class="actions">
+      <button type="submit" [disabled]="isRunning()">Run</button>
+      <button type="button" class="ghost" (click)="clear()" [disabled]="isRunning()">Clear</button>
+
+      @if (isRunning()) {
+        <span class="running">Running…</span>
+      }
+    </div>
+  </form>
+
+  @if (error()) {
+    <div class="error" role="alert">{{ error() }}</div>
+  }
+
+  @if (result(); as r) {
+    <div class="out">
+      <div class="kpis">
+        <div class="kpi">
+          <div class="k">Expected</div>
+          <div class="v"><code>{{ r.expected }}</code></div>
+        </div>
+
+        <div class="kpi">
+          <div class="k">Buggy value</div>
+          <div class="v">
+            <code>{{ r.buggy.value }}</code>
+            @if (buggyMismatch()) {
+              <span class="badge bad">mismatch</span>
+            } @else {
+              <span class="badge ok">match</span>
+            }
+          </div>
+          <div class="meta"><span class="muted">time:</span> <code>{{ r.buggy.timing_ms }}</code> ms</div>
+        </div>
+
+        <div class="kpi">
+          <div class="k">Fixed value</div>
+          <div class="v">
+            <code>{{ r.fixed.value }}</code>
+            @if (fixedOk()) {
+              <span class="badge ok">ok</span>
+            } @else {
+              <span class="badge bad">wrong</span>
+            }
+          </div>
+          <div class="meta"><span class="muted">time:</span> <code>{{ r.fixed.timing_ms }}</code> ms</div>
+        </div>
+      </div>
+    </div>
+  }
+</section>

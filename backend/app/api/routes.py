@@ -11,6 +11,8 @@ from backend.app.models.schemas import (
     JobResultResponse,
     JobStartResponse,
     JobStatusResponse,
+    RaceDemoRequest,
+    RaceDemoResponse,
 )
 from backend.app.services.benchmark import run_benchmark
 from backend.app.services.job_manager import (
@@ -21,6 +23,7 @@ from backend.app.services.job_manager import (
     start_process_job,
 )
 from backend.app.services.log_generator import generate_dataset
+from backend.app.services.race_demo import run_race_demo
 
 router = APIRouter(prefix="/api", tags=["api"])
 
@@ -92,5 +95,13 @@ def benchmark(req: BenchmarkRequest) -> BenchmarkResponse:
         return run_benchmark(req)
     except FileNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e)) from e
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+
+
+@router.post("/race-demo", response_model=RaceDemoResponse)
+def race_demo(req: RaceDemoRequest) -> RaceDemoResponse:
+    try:
+        return run_race_demo(req)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e

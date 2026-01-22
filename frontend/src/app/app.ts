@@ -5,11 +5,12 @@ import { DatasetGeneratorComponent } from './features/dataset/dataset-generator.
 import { RunConfig, RunConfigComponent } from './features/run-config/run-config.component';
 import { AnalysisPanelComponent } from './features/analysis/analysis-panel.component';
 import { BenchmarkComponent } from './features/benchmark/benchmark.component';
+import { RaceDemoComponent } from './features/race-demo/race-demo.component';
 
 @Component({
   selector: 'app-root',
   standalone: true,
-  imports: [DatasetGeneratorComponent, RunConfigComponent, AnalysisPanelComponent, BenchmarkComponent],
+  imports: [DatasetGeneratorComponent, RunConfigComponent, AnalysisPanelComponent, BenchmarkComponent, RaceDemoComponent],
   templateUrl: './app.html',
   styleUrl: './app.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -34,7 +35,6 @@ export class App {
   onDatasetCreated(res: DatasetCreateResponse): void {
     this.dataset.set(res);
 
-    // keep run config coherent
     this.runConfig.set({
       ...this.runConfig(),
       dataset_id: res.dataset_id,
