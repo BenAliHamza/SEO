@@ -1,0 +1,228 @@
+<div class="wrap">
+  <div class="head">
+    <h2>Benchmark</h2>
+    <p class="sub">
+      Run N times, compute mean/std, and compare mono vs multi (scalability by thread count).
+    </p>
+  </div>
+
+  <form class="grid" [formGroup]="form" (ngSubmit)="run()">
+    <div class="field">
+      <label for="ds">Dataset ID</label>
+      <input id="ds" placeholder="ds_..." formControlName="dataset_id" />
+      @if (form.controls.dataset_id.touched && form.controls.dataset_id.invalid) {
+        <div class="hint err">Dataset ID is required</div>
+      }
+    </div>
+
+    <div class="field">
+      <label for="runs">Runs</label>
+      <input id="runs" type="number" min="1" formControlName="runs" />
+      @if (form.controls.runs.touched && form.controls.runs.invalid) {
+        <div class="hint err">Runs must be ≥ 1</div>
+      }
+    </div>
+
+    <div class="field">
+      <label for="mode">Mode</label>
+      <select id="mode" formControlName="mode">
+        <option value="both">both</option>
+        <option value="mono">mono</option>
+        <option value="multi">multi</option>
+      </select>
+    </div>
+
+    <div class="field wide">
+      <label for="tc">Thread counts</label>
+      <input id="tc" placeholder="1,2,4,8" formControlName="thread_counts_text" />
+      <div class="hint">Comma/space separated. Example: 1,2,4,8</div>
+    </div>
+
+    <div class="actions">
+      <button type="submit" [disabled]="isRunning()">Run benchmark</button>
+      <button type="button" class="ghost" (click)="clear()" [disabled]="isRunning()">Clear</button>
+
+      @if (isRunning()) {
+        <span class="running">Running…</span>
+      }
+    </div>
+  </form>
+
+  @if (error()) {
+    <div class="error" role="alert">{{ error() }}</div>
+  }
+
+  @if (result(); as res) {
+    <div class="result">
+      <div class="kpis">
+        <div class="kpi">
+          <div class="k">Mode</div>
+          <div class="v"><code>{{ res.mode }}</code></div>
+        </div>
+
+        <div class="kpi">
+          <div class="k">Best multi (threads)</div>
+          <div class="v">
+            @if (bestMulti(); as best) {
+              <code>{{ best.threadCount }}</code>
+            } @else {
+              <span class="muted">—</span>
+            }
+          </div>
+        </div>
+
+        <div class="kpi">
+          <div class="k">Speedup (mono / best multi)</div>
+          <div class="v">
+            @if (speedupBest(); as s) {
+              <code>{{ s.toFixed(2) }}x</code>
+            } @else {
+              <span class="muted">—</span>
+            }
+          </div>
+        </div>
+
+        <div class="kpi">
+          <div class="k">Efficiency (speedup / threads)</div>
+          <div class="v">
+            @if (efficiencyBest(); as e) {
+              <code>{{ (e * 100).toFixed(0) }}%</code>
+            } @else {
+              <span class="muted">—</span>
+            }
+          </div>
+        </div>
+      </div>
+
+      <!-- Charts -->
+      <div class="charts">
+        <div class="chart cardish">
+          <div class="chartTitle">Bar — mono vs multi(best)</div>
+
+          <svg
+            class="svg"
+            [attr.viewBox]="'0 0 ' + BAR_W + ' ' + BAR_H"
+            aria-label="Bar chart"
+            role="img"
+          >
+            <!-- horizontal grid + y labels -->
+            @for (t of barTicks(); track t.y) {
+              <line class="gridLine" x1="44" [attr.y1]="t.y" [attr.x2]="BAR_W - 16" [attr.y2]="t.y"></line>
+              <text class="axisText" x="8" [attr.y]="t.y + 4">{{ t.value.toFixed(0) }}</text>
+            }
+
+            <!-- bars -->
+            @for (b of barItems(); track b.label) {
+              <rect class="bar" [attr.x]="b.x" [attr.y]="b.y" [attr.width]="b.w" [attr.height]="b.h"></rect>
+
+              <!-- error bar -->
+              <line class="errLine" [attr.x1]="b.x + b.w / 2" [attr.y1]="b.errY1" [attr.x2]="b.x + b.w / 2" [attr.y2]="b.errY2"></line>
+              <line class="errCap" [attr.x1]="b.x + b.w / 2 - 6" [attr.y1]="b.errY1" [attr.x2]="b.x + b.w / 2 + 6" [attr.y2]="b.errY1"></line>
+              <line class="errCap" [attr.x1]="b.x + b.w / 2 - 6" [attr.y1]="b.errY2" [attr.x2]="b.x + b.w / 2 + 6" [attr.y2]="b.errY2"></line>
+
+              <!-- x label -->
+              <text class="axisText" [attr.x]="b.x + b.w / 2" [attr.y]="BAR_H - 18" text-anchor="middle">
+                {{ b.label }}
+              </text>
+            }
+          </svg>
+
+          <div class="legend">
+            <span><strong>mean</strong> with <strong>±std</strong> (10 runs recommended)</span>
+          </div>
+        </div>
+
+        <div class="chart cardish">
+          <div class="chartTitle">Line — scalability (threads → mean ms)</div>
+
+          <svg
+            class="svg"
+            [attr.viewBox]="'0 0 ' + LINE_W + ' ' + LINE_H"
+            aria-label="Line chart"
+            role="img"
+          >
+            <!-- horizontal grid + y labels -->
+            @for (t of lineTicks(); track t.y) {
+              <line class="gridLine" x1="44" [attr.y1]="t.y" [attr.x2]="LINE_W - 16" [attr.y2]="t.y"></line>
+              <text class="axisText" x="8" [attr.y]="t.y + 4">{{ t.value.toFixed(0) }}</text>
+            }
+
+            <!-- polyline -->
+            @if (linePolyline()) {
+              <polyline class="line" [attr.points]="linePolyline()"></polyline>
+            }
+
+            <!-- points + error bars + x labels -->
+            @for (p of lineItems(); track p.threadCount) {
+              <line class="errLine" [attr.x1]="p.x" [attr.y1]="p.errY1" [attr.x2]="p.x" [attr.y2]="p.errY2"></line>
+              <line class="errCap" [attr.x1]="p.x - 6" [attr.y1]="p.errY1" [attr.x2]="p.x + 6" [attr.y2]="p.errY1"></line>
+              <line class="errCap" [attr.x1]="p.x - 6" [attr.y1]="p.errY2" [attr.x2]="p.x + 6" [attr.y2]="p.errY2"></line>
+
+              <circle class="pt" [attr.cx]="p.x" [attr.cy]="p.y" r="3"></circle>
+
+              <text class="axisText" [attr.x]="p.x" [attr.y]="LINE_H - 18" text-anchor="middle">
+                {{ p.threadCount }}
+              </text>
+            }
+          </svg>
+
+          <div class="legend">
+            <span>x-axis = threads, y-axis = mean time (ms)</span>
+          </div>
+        </div>
+      </div>
+
+      @if (res.mono) {
+        <div class="block">
+          <h3>Mono</h3>
+          <div class="monoRow">
+            <div><span class="muted">mean:</span> <code>{{ res.mono.mean_ms.toFixed(2) }}</code> ms</div>
+            <div><span class="muted">std:</span> <code>{{ res.mono.std_ms.toFixed(2) }}</code> ms</div>
+          </div>
+        </div>
+      }
+
+      <div class="block">
+        <h3>Multi by threads</h3>
+
+        @if (multiRows().length === 0) {
+          <div class="muted">No multi results in response.</div>
+        } @else {
+          <div class="table">
+            <div class="tr headRow">
+              <div class="th">Threads</div>
+              <div class="th">Mean (ms)</div>
+              <div class="th">Std (ms)</div>
+              <div class="th">Speedup</div>
+              <div class="th">Efficiency</div>
+            </div>
+
+            @for (row of multiRows(); track row.threadCount) {
+              <div class="tr">
+                <div class="td"><code>{{ row.threadCount }}</code></div>
+                <div class="td"><code>{{ row.stats.mean_ms.toFixed(2) }}</code></div>
+                <div class="td"><code>{{ row.stats.std_ms.toFixed(2) }}</code></div>
+
+                <div class="td">
+                  @if (row.speedup !== null) {
+                    <code>{{ row.speedup.toFixed(2) }}x</code>
+                  } @else {
+                    <span class="muted">—</span>
+                  }
+                </div>
+
+                <div class="td">
+                  @if (row.efficiency !== null) {
+                    <code>{{ (row.efficiency * 100).toFixed(0) }}%</code>
+                  } @else {
+                    <span class="muted">—</span>
+                  }
+                </div>
+              </div>
+            }
+          </div>
+        }
+      </div>
+    </div>
+  }
+</div>
