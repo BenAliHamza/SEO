@@ -1,0 +1,59 @@
+<section class="card">
+  <h2>Dataset generator</h2>
+
+  <div class="presetRow" role="group" aria-label="Dataset size presets">
+    <span class="presetLabel">Presets:</span>
+
+    @for (p of datasetPresets; track p.key) {
+      <button type="button" class="presetBtn" (click)="applyPreset(p.key)">
+        {{ p.label }}
+      </button>
+    }
+
+    <span class="muted presetHint">Use Medium/Large to make progress visible.</span>
+  </div>
+
+  <form class="grid" [formGroup]="form" (ngSubmit)="generate()">
+    <div class="field">
+      <label for="seed">Seed</label>
+      <input id="seed" type="number" formControlName="seed" />
+    </div>
+
+    <div class="field">
+      <label for="files">Files</label>
+      <input id="files" type="number" formControlName="files_count" />
+    </div>
+
+    <div class="field">
+      <label for="lpf">Lines / file</label>
+      <input id="lpf" type="number" formControlName="lines_per_file" />
+    </div>
+
+    <div class="field">
+      <label for="err">Error rate (0..1)</label>
+      <input id="err" type="number" step="0.01" formControlName="error_rate" />
+    </div>
+
+    <div class="field">
+      <label for="users">Users count</label>
+      <input id="users" type="number" formControlName="users_count" />
+    </div>
+
+    <div class="field endpoints">
+      <label for="endpoints">Endpoints pool (one per line)</label>
+      <textarea id="endpoints" rows="6" formControlName="endpoints_text"></textarea>
+    </div>
+
+    <div class="row">
+      <button type="submit">Generate dataset</button>
+
+      @if (dataset()) {
+        <div class="datasetInfo" aria-live="polite">
+          <div><strong>dataset_id:</strong> <code>{{ dataset()?.dataset_id }}</code></div>
+          <div><strong>total_lines:</strong> {{ dataset()?.total_lines }}</div>
+          <div><strong>path:</strong> <code>{{ dataset()?.path }}</code></div>
+        </div>
+      }
+    </div>
+  </form>
+</section>

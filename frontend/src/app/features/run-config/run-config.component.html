@@ -1,0 +1,24 @@
+<section class="card">
+  <h2>Run configuration</h2>
+
+  <div class="row" [formGroup]="form">
+    <div class="field grow">
+      <label for="datasetId">Dataset ID to use</label>
+      <input id="datasetId" placeholder="ds_..." formControlName="dataset_id" />
+    </div>
+
+    <div class="field">
+      <label for="threads">Thread count</label>
+      <input id="threads" type="number" min="1" formControlName="thread_count" />
+    </div>
+
+    <div class="field">
+      <label for="procs">Process count</label>
+      <input id="procs" type="number" min="1" formControlName="process_count" />
+    </div>
+  </div>
+
+  @if (form.controls.dataset_id.touched && form.controls.dataset_id.invalid) {
+    <div class="hint err">Dataset ID is required</div>
+  }
+</section>

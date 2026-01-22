@@ -1,0 +1,218 @@
+.card {
+  background: #fff;
+  border: 1px solid #e7e7e7;
+  border-radius: 12px;
+  padding: 14px;
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.04);
+
+  h2 {
+    margin: 0;
+    font-size: 16px;
+  }
+}
+
+.panelHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+
+  .actions {
+    display: flex;
+    gap: 8px;
+  }
+}
+
+button {
+  border: 1px solid #d3d3d3;
+  background: #f8f8f8;
+  border-radius: 10px;
+  padding: 9px 12px;
+  font-size: 13px;
+  cursor: pointer;
+
+  &:hover {
+    background: #f0f0f0;
+  }
+
+  &:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+
+  &:focus-visible {
+    outline: 2px solid #333;
+    outline-offset: 2px;
+  }
+}
+
+button.ghost {
+  background: transparent;
+}
+
+.status {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+
+  progress {
+    width: 100%;
+    height: 12px;
+  }
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.progressMeta {
+  code {
+    background: #f3f3f3;
+    padding: 2px 6px;
+    border-radius: 8px;
+    font-size: 12px;
+  }
+}
+
+.badge {
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid #ddd;
+  background: #fafafa;
+}
+
+.badge.ok {
+  border-color: #b6e3c6;
+  background: #f0fff5;
+}
+
+.badge.err {
+  border-color: #f0b2b2;
+  background: #fff2f2;
+}
+
+.muted {
+  color: #777;
+  font-size: 12px;
+}
+
+.error {
+  margin-top: 10px;
+  border: 1px solid #f0b2b2;
+  background: #fff2f2;
+  border-radius: 10px;
+  padding: 10px;
+  font-size: 13px;
+}
+
+.result {
+  margin-top: 12px;
+}
+
+.kpis {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+}
+
+.kpis2 {
+  margin-top: 10px;
+}
+
+.kpi {
+  border: 1px solid #ededed;
+  border-radius: 12px;
+  padding: 10px;
+
+  .k {
+    font-size: 12px;
+    color: #666;
+  }
+
+  .v {
+    margin-top: 4px;
+    font-size: 16px;
+    font-weight: 600;
+  }
+}
+
+.charts {
+  margin-top: 12px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.chart {
+  border: 1px solid #ededed;
+  border-radius: 12px;
+  padding: 10px;
+
+  .chartTitle {
+    font-size: 12px;
+    color: #666;
+    margin-bottom: 8px;
+  }
+
+  svg {
+    width: 100%;
+    height: 120px;
+    display: block;
+    background: #fcfcfc;
+    border-radius: 10px;
+  }
+
+  polyline {
+    fill: none;
+    stroke: #333;
+    stroke-width: 2;
+  }
+}
+
+.topLists {
+  margin-top: 12px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.topCard {
+  border: 1px solid #ededed;
+  border-radius: 12px;
+  padding: 10px;
+  background: #fff;
+
+  ol {
+    margin: 8px 0 0 18px;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 13px;
+  }
+
+  code {
+    background: #f3f3f3;
+    padding: 2px 6px;
+    border-radius: 8px;
+    font-size: 12px;
+  }
+}
+
+.topTitle {
+  font-size: 12px;
+  color: #666;
+}
+
+.srOnly {
+  position: absolute;
+  left: -10000px;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}

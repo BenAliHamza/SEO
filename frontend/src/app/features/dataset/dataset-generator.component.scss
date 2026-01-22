@@ -1,0 +1,126 @@
+.card {
+  background: #fff;
+  border: 1px solid #e7e7e7;
+  border-radius: 12px;
+  padding: 14px;
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.04);
+
+  h2 {
+    margin: 0 0 10px 0;
+    font-size: 16px;
+  }
+}
+
+.presetRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 8px 0 10px 0;
+}
+
+.presetLabel {
+  font-size: 12px;
+  color: #666;
+}
+
+.presetBtn {
+  border: 1px solid #d3d3d3;
+  background: #f8f8f8;
+  border-radius: 999px;
+  padding: 6px 10px;
+  font-size: 12px;
+  cursor: pointer;
+
+  &:hover {
+    background: #f0f0f0;
+  }
+
+  &:focus-visible {
+    outline: 2px solid #333;
+    outline-offset: 2px;
+  }
+}
+
+.presetHint {
+  margin-left: 4px;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 10px;
+
+  .endpoints {
+    grid-column: 1 / -1;
+  }
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+
+  label {
+    font-size: 12px;
+    color: #666;
+  }
+
+  input,
+  textarea {
+    border: 1px solid #dcdcdc;
+    border-radius: 10px;
+    padding: 8px 10px;
+    font-size: 13px;
+    outline: none;
+    background: #fff;
+  }
+
+  input:focus,
+  textarea:focus {
+    border-color: #b7b7b7;
+  }
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+button {
+  border: 1px solid #d3d3d3;
+  background: #f8f8f8;
+  border-radius: 10px;
+  padding: 9px 12px;
+  font-size: 13px;
+  cursor: pointer;
+
+  &:hover {
+    background: #f0f0f0;
+  }
+
+  &:focus-visible {
+    outline: 2px solid #333;
+    outline-offset: 2px;
+  }
+}
+
+.datasetInfo {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+
+  code {
+    background: #f3f3f3;
+    padding: 2px 6px;
+    border-radius: 8px;
+  }
+}
+
+.muted {
+  color: #777;
+  font-size: 12px;
+}

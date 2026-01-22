@@ -26,6 +26,16 @@ export interface AnalyzeMultiRequest {
   thread_count: number;
 }
 
+/**
+ * Multi-process analysis.
+ * Assumption (based on our backend change): POST /api/analyze/process
+ * payload: { dataset_id, process_count }
+ */
+export interface AnalyzeProcessRequest {
+  dataset_id: string;
+  process_count: number;
+}
+
 export interface JobStartResponse {
   job_id: string;
 }

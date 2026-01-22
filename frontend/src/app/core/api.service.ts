@@ -6,6 +6,7 @@ import { environment } from '../../environments/environment';
 import {
   AnalyzeMonoRequest,
   AnalyzeMultiRequest,
+  AnalyzeProcessRequest,
   BenchmarkRequest,
   BenchmarkResponse,
   DatasetCreateRequest,
@@ -33,6 +34,11 @@ export class ApiService {
     return this.http.post<JobStartResponse>(`${this.baseUrl}/api/analyze/multi`, payload);
   }
 
+  // ✅ new: multi-process
+  startProcess(payload: AnalyzeProcessRequest): Observable<JobStartResponse> {
+    return this.http.post<JobStartResponse>(`${this.baseUrl}/api/analyze/process`, payload);
+  }
+
   getJobStatus(jobId: string): Observable<JobStatusResponse> {
     return this.http.get<JobStatusResponse>(`${this.baseUrl}/api/jobs/${jobId}/status`);
   }
@@ -41,9 +47,7 @@ export class ApiService {
     return this.http.get<JobResultResponse>(`${this.baseUrl}/api/jobs/${jobId}/result`);
   }
 
-
   runBenchmark(req: BenchmarkRequest): Observable<BenchmarkResponse> {
-  return this.http.post<BenchmarkResponse>(`${this.baseUrl}/api/benchmark`, req);
-}
-
+    return this.http.post<BenchmarkResponse>(`${this.baseUrl}/api/benchmark`, req);
+  }
 }

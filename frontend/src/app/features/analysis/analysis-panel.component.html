@@ -1,0 +1,116 @@
+<section class="card">
+  <div class="panelHead">
+    <h2>{{ title }}</h2>
+    <div class="actions">
+      <button type="button" (click)="start()">Start</button>
+      <button type="button" class="ghost" (click)="stopPolling()">Stop polling</button>
+    </div>
+  </div>
+
+  @if (error()) {
+    <div class="error" role="alert">{{ error() }}</div>
+  }
+
+  @if (status(); as st) {
+    <div class="status" aria-live="polite">
+      <div class="row">
+        <span class="badge" [class.ok]="st.state === 'done'" [class.err]="st.state === 'error'">
+          {{ st.state }}
+        </span>
+
+        <span class="muted">job:</span><code>{{ jobId() }}</code>
+        <span class="muted">elapsed:</span><code>{{ st.elapsed_ms }} ms</code>
+      </div>
+
+      <div class="row">
+        <progress [value]="st.progress_percent" max="100"></progress>
+        <span class="muted">{{ st.progress_percent.toFixed(1) }}%</span>
+      </div>
+
+      <div class="row progressMeta">
+        <span class="muted">lines:</span>
+        <code>{{ st.processed_lines }}</code>
+        <span class="muted">/</span>
+        @if (st.total_lines > 0) {
+          <code>{{ st.total_lines }}</code>
+        } @else {
+          <span class="muted">—</span>
+        }
+
+        <span class="muted">files:</span>
+        <code>{{ st.processed_files }}</code>
+        <span class="muted">/</span>
+        <code>{{ st.total_files }}</code>
+      </div>
+    </div>
+  }
+
+  @if (result(); as res) {
+    <div class="result">
+      <!-- unchanged -->
+      <div class="kpis">
+        <div class="kpi"><div class="k">Timing</div><div class="v">{{ res.timing_ms }} ms</div></div>
+        <div class="kpi">
+          <div class="k">Error rate</div>
+          <div class="v">{{ (res.report.error_rate * 100).toFixed(2) }}%</div>
+        </div>
+        <div class="kpi">
+          <div class="k">Avg latency</div>
+          <div class="v">{{ res.report.latency_avg_ms.toFixed(1) }} ms</div>
+        </div>
+        <div class="kpi"><div class="k">p95 latency</div><div class="v">{{ res.report.latency_p95_ms }} ms</div></div>
+      </div>
+
+      <div class="kpis kpis2">
+        <div class="kpi"><div class="k">Lines</div><div class="v">{{ res.report.total_lines }}</div></div>
+        <div class="kpi"><div class="k">Errors</div><div class="v">{{ res.report.total_errors }}</div></div>
+        <div class="kpi"><div class="k">Min latency</div><div class="v">{{ res.report.latency_min_ms }} ms</div></div>
+        <div class="kpi"><div class="k">Top items</div><div class="v">see below</div></div>
+      </div>
+
+      <div class="charts">
+        <div class="chart">
+          <div class="chartTitle">CPU%</div>
+          <svg viewBox="0 0 300 120" aria-label="CPU chart" role="img">
+            <polyline [attr.points]="cpuPoints()"></polyline>
+          </svg>
+        </div>
+
+        <div class="chart">
+          <div class="chartTitle">Memory (RSS MB)</div>
+          <svg viewBox="0 0 300 120" aria-label="Memory chart" role="img">
+            <polyline [attr.points]="memPoints()"></polyline>
+          </svg>
+        </div>
+      </div>
+
+      <div class="topLists" aria-label="Top endpoints and users">
+        <div class="topCard">
+          <div class="topTitle">Top 5 endpoints</div>
+          @if (res.report.top_5_endpoints_by_count.length) {
+            <ol>
+              @for (e of res.report.top_5_endpoints_by_count; track e.name) {
+                <li><code>{{ e.name }}</code> — {{ e.count }}</li>
+              }
+            </ol>
+          } @else {
+            <div class="muted">—</div>
+          }
+        </div>
+
+        <div class="topCard">
+          <div class="topTitle">Top 5 users</div>
+          @if (res.report.top_5_users_by_count.length) {
+            <ol>
+              @for (u of res.report.top_5_users_by_count; track u.name) {
+                <li><code>{{ u.name }}</code> — {{ u.count }}</li>
+              }
+            </ol>
+          } @else {
+            <div class="muted">—</div>
+          }
+        </div>
+      </div>
+    </div>
+  }
+</section>
