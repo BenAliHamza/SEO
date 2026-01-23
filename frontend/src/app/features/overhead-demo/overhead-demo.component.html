@@ -1,0 +1,143 @@
+<section class="card">
+  <div class="head">
+    <h2>Overhead demo</h2>
+    <p class="sub">
+      Shows when multi-thread / multi-process can be slower due to overhead (especially when tasks are tiny).
+      Tip: set <code>work_iterations = 0</code> to amplify overhead.
+    </p>
+  </div>
+
+  <form class="grid" [formGroup]="form" (ngSubmit)="run()">
+    <div class="field">
+      <label for="tasks">Tasks</label>
+      <input id="tasks" type="number" min="1" formControlName="tasks" />
+      @if (form.controls.tasks.touched && form.controls.tasks.invalid) {
+        <div class="hint err">Tasks must be ≥ 1</div>
+      }
+    </div>
+
+    <div class="field">
+      <label for="work">Work iterations (CPU per task)</label>
+      <input id="work" type="number" min="0" formControlName="work_iterations" />
+      @if (form.controls.work_iterations.touched && form.controls.work_iterations.invalid) {
+        <div class="hint err">Work must be ≥ 0</div>
+      }
+    </div>
+
+    <div class="field">
+      <label for="runs">Runs</label>
+      <input id="runs" type="number" min="1" formControlName="runs" />
+      @if (form.controls.runs.touched && form.controls.runs.invalid) {
+        <div class="hint err">Runs must be ≥ 1</div>
+      }
+    </div>
+
+    <div class="field span2">
+      <label for="tc">Thread counts (CSV)</label>
+      <input id="tc" type="text" formControlName="thread_counts" placeholder="1,2,4,8" />
+      <div class="hint">Example: <code>1,2,4,8</code></div>
+    </div>
+
+    <div class="field span2">
+      <label for="pc">Process counts (CSV)</label>
+      <input id="pc" type="text" formControlName="process_counts" placeholder="1,2,4,8" />
+      <div class="hint">Example: <code>1,2,4,8</code></div>
+    </div>
+
+    <div class="actions">
+      <button type="submit" [disabled]="isRunning()">Run</button>
+      <button type="button" class="ghost" (click)="clear()" [disabled]="isRunning()">Clear</button>
+
+      @if (isRunning()) {
+        <span class="running" aria-live="polite">Running…</span>
+      }
+    </div>
+  </form>
+
+  @if (error()) {
+    <div class="error" role="alert">{{ error() }}</div>
+  }
+
+  @if (result(); as r) {
+    <div class="out" aria-live="polite">
+      <div class="mono">
+        <div class="label">Mono baseline</div>
+        <div class="val">
+          mean: <code>{{ fmtMs(r.mono.mean_ms) }}</code> ms
+          <span class="muted">± <code>{{ fmtMs(r.mono.std_ms) }}</code> ms</span>
+        </div>
+      </div>
+
+      <div class="tables">
+        <div class="tbl">
+          <div class="tbl-head">
+            <div class="title">Threads</div>
+            <div class="subtitle">Compare overhead vs mono baseline</div>
+          </div>
+
+          @if (threadRows().length === 0) {
+            <div class="empty muted">No thread results.</div>
+          } @else {
+            <table>
+              <thead>
+                <tr>
+                  <th>workers</th>
+                  <th>mean (ms)</th>
+                  <th>std (ms)</th>
+                  <th>speedup</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (row of threadRows(); track row.workers) {
+                  <tr>
+                    <td><code>{{ row.workers }}</code></td>
+                    <td><code>{{ fmtMs(row.stats.mean_ms) }}</code></td>
+                    <td><code>{{ fmtMs(row.stats.std_ms) }}</code></td>
+                    <td><code>{{ fmtX(row.speedup) }}</code></td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          }
+        </div>
+
+        <div class="tbl">
+          <div class="tbl-head">
+            <div class="title">Processes</div>
+            <div class="subtitle">Process startup / IPC overhead is usually higher</div>
+          </div>
+
+          @if (processRows().length === 0) {
+            <div class="empty muted">No process results.</div>
+          } @else {
+            <table>
+              <thead>
+                <tr>
+                  <th>workers</th>
+                  <th>mean (ms)</th>
+                  <th>std (ms)</th>
+                  <th>speedup</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (row of processRows(); track row.workers) {
+                  <tr>
+                    <td><code>{{ row.workers }}</code></td>
+                    <td><code>{{ fmtMs(row.stats.mean_ms) }}</code></td>
+                    <td><code>{{ fmtMs(row.stats.std_ms) }}</code></td>
+                    <td><code>{{ fmtX(row.speedup) }}</code></td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          }
+        </div>
+      </div>
+
+      <div class="note muted">
+        Interpretation: if <code>speedup &lt; 1×</code>, parallelism is slower (overhead dominates). Increase
+        <code>work_iterations</code> to make the task heavier and see when parallelism starts to win.
+      </div>
+    </div>
+  }
+</section>

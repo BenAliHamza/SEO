@@ -150,3 +150,71 @@ export interface RaceDemoResponse {
   buggy: RaceDemoCaseResult;
   fixed: RaceDemoCaseResult;
 }
+
+/**
+ * Deadlock demo
+ * POST /api/deadlock-demo
+ */
+export interface DeadlockDemoRequest {
+  iterations: number;
+  hold_ms: number;
+  timeout_ms: number;
+}
+
+export interface DeadlockDemoCaseResult {
+  deadlocked: boolean;
+  timing_ms: number;
+}
+
+export interface DeadlockDemoResponse {
+  iterations: number;
+  hold_ms: number;
+  timeout_ms: number;
+  buggy: DeadlockDemoCaseResult;
+  fixed: DeadlockDemoCaseResult;
+}
+
+/**
+ * I/O-bound demo
+ * POST /api/io/mono
+ * POST /api/io/threads
+ */
+export interface IOTaskMonoRequest {
+  tasks: number;
+  io_delay_ms: number;
+  payload_kb: number;
+}
+
+export interface IOTaskThreadsRequest extends IOTaskMonoRequest {
+  thread_count: number;
+}
+
+export interface IOTaskResponse {
+  tasks: number;
+  thread_count: number;
+  timing_ms: number;
+  throughput_tasks_per_s: number;
+}
+
+/**
+ * Overhead demo
+ * POST /api/overhead-demo
+ */
+export interface OverheadDemoRequest {
+  tasks: number;
+  work_iterations: number;
+  runs: number;
+  thread_counts: number[];
+  process_counts: number[];
+}
+
+export interface OverheadDemoResponse {
+  tasks: number;
+  work_iterations: number;
+  runs: number;
+  mono: BenchmarkStats;
+
+  // backend returns JSON object keys as strings ("1","2","4"...)
+  threads_by_workers: Record<string, BenchmarkStats>;
+  process_by_workers: Record<string, BenchmarkStats>;
+}

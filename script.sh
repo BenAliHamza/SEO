@@ -1,6 +1,6 @@
 #!/bin/bash
 
-DIR="./backend/app"
+DIR="./frontend/src/app/features/deadlock-demo"
 OUT="./all-files-content.txt"
 
 > "$OUT"

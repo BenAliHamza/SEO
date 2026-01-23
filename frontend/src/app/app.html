@@ -42,5 +42,17 @@
 
   <app-benchmark [datasetId]="activeDatasetId()"></app-benchmark>
 
-  <app-race-demo></app-race-demo>
+  <section class="demos">
+    <div class="demos-head">
+      <h2>Demos (Multi-threading pitfalls & fixes)</h2>
+      <p class="sub">Race condition + Deadlock + I/O-bound speedup + explicit overhead demo.</p>
+    </div>
+
+    <div class="demos-grid">
+      <app-race-demo></app-race-demo>
+      <app-deadlock-demo></app-deadlock-demo>
+      <app-io-demo></app-io-demo>
+      <app-overhead-demo></app-overhead-demo>
+    </div>
+  </section>
 </div>

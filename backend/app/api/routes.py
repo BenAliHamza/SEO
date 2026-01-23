@@ -8,13 +8,22 @@ from backend.app.models.schemas import (
     BenchmarkResponse,
     DatasetCreateRequest,
     DatasetCreateResponse,
+    DeadlockDemoRequest,
+    DeadlockDemoResponse,
+    IOTaskMonoRequest,
+    IOTaskResponse,
+    IOTaskThreadsRequest,
     JobResultResponse,
     JobStartResponse,
     JobStatusResponse,
+    OverheadDemoRequest,
+    OverheadDemoResponse,
     RaceDemoRequest,
     RaceDemoResponse,
 )
 from backend.app.services.benchmark import run_benchmark
+from backend.app.services.deadlock_demo import run_deadlock_demo
+from backend.app.services.io_task import run_io_mono, run_io_threads
 from backend.app.services.job_manager import (
     get_result,
     get_status,
@@ -23,6 +32,7 @@ from backend.app.services.job_manager import (
     start_process_job,
 )
 from backend.app.services.log_generator import generate_dataset
+from backend.app.services.overhead_demo import run_overhead_demo
 from backend.app.services.race_demo import run_race_demo
 
 router = APIRouter(prefix="/api", tags=["api"])
@@ -103,5 +113,37 @@ def benchmark(req: BenchmarkRequest) -> BenchmarkResponse:
 def race_demo(req: RaceDemoRequest) -> RaceDemoResponse:
     try:
         return run_race_demo(req)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+
+
+@router.post("/deadlock-demo", response_model=DeadlockDemoResponse)
+def deadlock_demo(req: DeadlockDemoRequest) -> DeadlockDemoResponse:
+    try:
+        return run_deadlock_demo(req)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+
+
+@router.post("/io/mono", response_model=IOTaskResponse)
+def io_mono(req: IOTaskMonoRequest) -> IOTaskResponse:
+    try:
+        return run_io_mono(req)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+
+
+@router.post("/io/threads", response_model=IOTaskResponse)
+def io_threads(req: IOTaskThreadsRequest) -> IOTaskResponse:
+    try:
+        return run_io_threads(req)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+
+
+@router.post("/overhead-demo", response_model=OverheadDemoResponse)
+def overhead_demo(req: OverheadDemoRequest) -> OverheadDemoResponse:
+    try:
+        return run_overhead_demo(req)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e

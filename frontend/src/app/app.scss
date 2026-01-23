@@ -46,8 +46,41 @@
   gap: 14px;
 }
 
+.demos {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.demos-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+
+  h2 {
+    margin: 0;
+    font-size: 16px;
+  }
+
+  .sub {
+    margin: 0;
+    color: #666;
+    font-size: 13px;
+  }
+}
+
+.demos-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 14px;
+}
+
 @media (max-width: 1050px) {
   .panels {
+    grid-template-columns: 1fr;
+  }
+
+  .demos-grid {
     grid-template-columns: 1fr;
   }
 }

@@ -1,1581 +1,358 @@
-===== FILE: ./backend/app/server.py =====
-from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
-
-from backend.app.api.routes import router as api_router
-
-
-def create_app() -> FastAPI:
-    app = FastAPI(title="Exam Project API", version="0.1.0")
-
-    # CORS for Angular dev server
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=[
-            "http://localhost:4200",
-            "http://127.0.0.1:4200",
-        ],
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
-
-    app.include_router(api_router)
-    return app
-
-
-app = create_app()
-
-
-===== FILE: ./backend/app/core/config.py =====
-from pathlib import Path
-
-# Project root = .../examen
-PROJECT_ROOT: Path = Path(__file__).resolve().parents[3]
-
-# Data directory = .../examen/data
-DATA_DIR: Path = PROJECT_ROOT / "data"
-
-
-===== FILE: ./backend/app/core/__init__.py =====
-
-
-===== FILE: ./backend/app/__init__.py =====
-
-
-===== FILE: ./backend/app/utils/__init__.py =====
-
-
-===== FILE: ./backend/app/utils/timing.py =====
-from __future__ import annotations
-
-import time
-from dataclasses import dataclass
-
-
-@dataclass(frozen=True)
-class TimingResult:
-    elapsed_ms: int
-
-
-class Stopwatch:
-    """
-    Simple monotonic stopwatch using perf_counter.
-    """
-    def __init__(self) -> None:
-        self._t0: float | None = None
-
-    def start(self) -> None:
-        self._t0 = time.perf_counter()
-
-    def stop(self) -> TimingResult:
-        if self._t0 is None:
-            raise RuntimeError("Stopwatch was not started")
-        t1 = time.perf_counter()
-        elapsed_ms = int(round((t1 - self._t0) * 1000))
-        return TimingResult(elapsed_ms=elapsed_ms)
-
-
-===== FILE: ./backend/app/models/__init__.py =====
-
-
-===== FILE: ./backend/app/models/schemas.py =====
-from __future__ import annotations
-
-from typing import Dict, List, Literal, Optional
-
-from pydantic import BaseModel, Field, ConfigDict
-
-# -----------------------------
-# Dataset (synthetic logs)
-# -----------------------------
-class DatasetCreateRequest(BaseModel):
-    seed: int = Field(..., description="Random seed for reproducible generation")
-    files_count: int = Field(..., ge=1)
-    lines_per_file: int = Field(..., ge=1)
-    error_rate: float = Field(..., ge=0.0, le=1.0)
-    endpoints_pool: List[str] = Field(..., min_length=1)
-    users_count: int = Field(..., ge=1)
-
-
-class DatasetCreateResponse(BaseModel):
-    dataset_id: str
-    files_count: int
-    lines_per_file: int
-    total_lines: int
-    path: str
-
-
-# -----------------------------
-# Analysis job start requests
-# -----------------------------
-class AnalyzeMonoRequest(BaseModel):
-    dataset_id: str
-
-
-class AnalyzeMultiRequest(BaseModel):
-    dataset_id: str
-    thread_count: int = Field(..., ge=1)
-
-
-class AnalyzeProcessRequest(BaseModel):
-    dataset_id: str
-    process_count: int = Field(..., ge=1)
-
-
-class JobStartResponse(BaseModel):
-    job_id: str
-
-
-# -----------------------------
-# Job status / progress
-# -----------------------------
-JobState = Literal["queued", "running", "done", "error"]
-
-
-class JobStatusResponse(BaseModel):
-    """
-    Frontend expects:
-      - processed_lines
-      - total_lines
-    We also expose processed_files/total_files for better UI and demo clarity.
-    """
-    state: JobState
-    progress_percent: float = Field(..., ge=0.0, le=100.0)
-
-    processed_lines: int = Field(..., ge=0)
-    total_lines: int = Field(..., ge=0)
-
-    processed_files: int = Field(default=0, ge=0)
-    total_files: int = Field(default=0, ge=0)
-
-    started_at: Optional[str] = Field(
-        default=None,
-        description="ISO8601 timestamp string (server time) when job started",
-    )
-    elapsed_ms: int = Field(..., ge=0)
-    error_message: Optional[str] = None
-
-
-# -----------------------------
-# Analysis outputs
-# -----------------------------
-class NamedCount(BaseModel):
-    name: str
-    count: int = Field(..., ge=0)
-
-
-class AnalyzerReport(BaseModel):
-    total_lines: int = Field(..., ge=0)
-    total_errors: int = Field(..., ge=0)
-    error_rate: float = Field(..., ge=0.0, le=1.0)
-
-    top_5_endpoints_by_count: List[NamedCount] = Field(default_factory=list)
-    top_5_users_by_count: List[NamedCount] = Field(default_factory=list)
-
-    latency_min_ms: int = Field(..., ge=0)
-    latency_avg_ms: float = Field(..., ge=0.0)
-    latency_p95_ms: float = Field(..., ge=0.0)
-
-
-class ResourceSample(BaseModel):
-    t_ms: int = Field(..., ge=0, description="Time since job start (ms)")
-    cpu_percent: float = Field(..., ge=0.0, description="Process CPU % at sample time")
-    rss_mb: float = Field(..., ge=0.0, description="Resident memory (MB) at sample time")
-
-
-class JobResultResponse(BaseModel):
-    timing_ms: int = Field(..., ge=0, description="Server-side analysis time (ms)")
-    resource_samples: List[ResourceSample] = Field(default_factory=list)
-    report: AnalyzerReport
-
-
-# -----------------------------
-# Benchmarking (10 runs, mean/std, scalability)
-# -----------------------------
-BenchmarkMode = Literal["mono", "multi", "both"]
-
-
-class BenchmarkRequest(BaseModel):
-    dataset_id: str
-    runs: int = Field(default=10, ge=1)
-    thread_counts: List[int] = Field(default_factory=lambda: [1, 2, 4, 8])
-    mode: BenchmarkMode = "both"
-
-
-class BenchmarkStats(BaseModel):
-    mean_ms: float = Field(..., ge=0.0)
-    std_ms: float = Field(..., ge=0.0)
-    runs_ms: List[float] = Field(default_factory=list)
-
-
-class BarChartData(BaseModel):
-    labels: List[str] = Field(default_factory=list)  # e.g. ["mono", "multi(4)"]
-    means_ms: List[float] = Field(default_factory=list)
-    stds_ms: List[float] = Field(default_factory=list)
-
-
-class LineChartData(BaseModel):
-    thread_counts: List[int] = Field(default_factory=list)  # e.g. [1,2,4,8]
-    means_ms: List[float] = Field(default_factory=list)
-    stds_ms: List[float] = Field(default_factory=list)
-
-
-class BenchmarkResponse(BaseModel):
-    """
-    raw:
-      - mono: one entry
-      - multi: one entry per thread_count (keyed by thread count int)
-    plot-ready:
-      - bar: mono vs chosen multi
-      - line: scalability for multi (threads vs time)
-    """
-    model_config = ConfigDict(extra="forbid")
-
-    mode: BenchmarkMode
-    mono: Optional[BenchmarkStats] = None
-    multi_by_threads: Dict[int, BenchmarkStats] = Field(default_factory=dict)
-    bar_chart: BarChartData = Field(default_factory=BarChartData)
-    line_chart: LineChartData = Field(default_factory=LineChartData)
-
-
-===== FILE: ./backend/app/api/__init__.py =====
-
-
-===== FILE: ./backend/app/api/routes.py =====
-from fastapi import APIRouter, HTTPException
-
-from backend.app.models.schemas import (
-    AnalyzeMonoRequest,
-    AnalyzeMultiRequest,
-    AnalyzeProcessRequest,
-    BenchmarkRequest,
-    BenchmarkResponse,
-    DatasetCreateRequest,
-    DatasetCreateResponse,
-    JobResultResponse,
-    JobStartResponse,
-    JobStatusResponse,
-)
-from backend.app.services.benchmark import run_benchmark
-from backend.app.services.job_manager import (
-    get_result,
-    get_status,
-    start_mono_job,
-    start_multi_job,
-    start_process_job,
-)
-from backend.app.services.log_generator import generate_dataset
-
-router = APIRouter(prefix="/api", tags=["api"])
-
-
-@router.get("/health")
-def health_check() -> dict:
-    return {"status": "ok"}
-
-
-@router.post("/datasets", response_model=DatasetCreateResponse)
-def create_dataset(req: DatasetCreateRequest) -> DatasetCreateResponse:
-    return generate_dataset(req)
-
-
-@router.post("/analyze/mono", response_model=JobStartResponse)
-def analyze_mono(req: AnalyzeMonoRequest) -> JobStartResponse:
-    try:
-        job_id = start_mono_job(req.dataset_id)
-        return JobStartResponse(job_id=job_id)
-    except FileNotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e)) from e
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e)) from e
-
-
-@router.post("/analyze/multi", response_model=JobStartResponse)
-def analyze_multi(req: AnalyzeMultiRequest) -> JobStartResponse:
-    try:
-        job_id = start_multi_job(req.dataset_id, req.thread_count)
-        return JobStartResponse(job_id=job_id)
-    except FileNotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e)) from e
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e)) from e
-
-
-@router.post("/analyze/process", response_model=JobStartResponse)
-def analyze_process(req: AnalyzeProcessRequest) -> JobStartResponse:
-    try:
-        job_id = start_process_job(req.dataset_id, req.process_count)
-        return JobStartResponse(job_id=job_id)
-    except FileNotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e)) from e
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e)) from e
-
-
-@router.get("/jobs/{job_id}/status", response_model=JobStatusResponse)
-def job_status(job_id: str) -> JobStatusResponse:
-    try:
-        return get_status(job_id)
-    except KeyError as e:
-        raise HTTPException(status_code=404, detail=str(e)) from e
-
-
-@router.get("/jobs/{job_id}/result", response_model=JobResultResponse)
-def job_result(job_id: str) -> JobResultResponse:
-    try:
-        return get_result(job_id)
-    except KeyError as e:
-        raise HTTPException(status_code=404, detail=str(e)) from e
-    except RuntimeError as e:
-        raise HTTPException(status_code=409, detail=str(e)) from e
-
-
-@router.post("/benchmark", response_model=BenchmarkResponse)
-def benchmark(req: BenchmarkRequest) -> BenchmarkResponse:
-    try:
-        return run_benchmark(req)
-    except FileNotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e)) from e
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e)) from e
-
-
-===== FILE: ./backend/app/main.py =====
-# This is a sample Python script.
-
-# Press ⌃R to execute it or replace it with your code.
-# Press Double ⇧ to search everywhere for classes, files, tool windows, actions, and settings.
-
-
-def print_hi(name):
-    # Use a breakpoint in the code line below to debug your script.
-    print(f'Hi, {name}')  # Press ⌘F8 to toggle the breakpoint.
-
-
-# Press the green button in the gutter to run the script.
-if __name__ == '__main__':
-    print_hi('PyCharm')
-
-# See PyCharm help at https://www.jetbrains.com/help/pycharm/
-
-
-===== FILE: ./backend/app/services/log_generator.py =====
-# ===== FILE: ./backend/app/services/log_generator.py =====
-from __future__ import annotations
-
-import json
-import random
-import uuid
-from datetime import datetime, timedelta, timezone
-from pathlib import Path
-from typing import List
-
-from backend.app.core.config import DATA_DIR
-from backend.app.models.schemas import DatasetCreateRequest, DatasetCreateResponse
-
-
-def _iso_ts(dt: datetime) -> str:
-    # ISO8601 with milliseconds and 'Z'
-    return dt.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-
-
-def _safe_endpoints(endpoints: List[str]) -> List[str]:
-    cleaned = [e.strip() for e in endpoints if e and e.strip()]
-    if not cleaned:
-        cleaned = ["/"]
-    return cleaned
-
-
-def generate_dataset(req: DatasetCreateRequest) -> DatasetCreateResponse:
-    """
-    Generate synthetic log files under: data/<dataset_id>/file_XXX.log
-
-    Format per line:
-      timestamp_iso|level|endpoint|latency_ms|user_id
-
-    Also writes:
-      data/<dataset_id>/meta.json
-      (used by the backend to show accurate progress in jobs)
-    """
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-
-    dataset_id = f"ds_{uuid.uuid4().hex[:12]}"
-    dataset_dir: Path = DATA_DIR / dataset_id
-    dataset_dir.mkdir(parents=True, exist_ok=False)
-
-    rng = random.Random(req.seed)
-    endpoints = _safe_endpoints(req.endpoints_pool)
-
-    # Deterministic base timestamp for reproducibility across machines
-    base_time = datetime(2026, 1, 21, 0, 0, 0, tzinfo=timezone.utc)
-
-    total_lines = req.files_count * req.lines_per_file
-
-    # Write meta.json (video-friendly progress accuracy)
-    meta_path = dataset_dir / "meta.json"
-    meta_payload = {
-        "dataset_id": dataset_id,
-        "files_count": req.files_count,
-        "lines_per_file": req.lines_per_file,
-        "total_lines": total_lines,
-        "seed": req.seed,
-        "error_rate": req.error_rate,
-        "users_count": req.users_count,
-        "endpoints_pool": endpoints,
-        "format": "timestamp_iso|level|endpoint|latency_ms|user_id",
+===== FILE: ./frontend/src/app/features/deadlock-demo/deadlock-demo.component.html =====
+<section class="card">
+  <div class="head">
+    <h2>Deadlock demo</h2>
+    <p class="sub">Two locks, opposite acquisition order (buggy) vs consistent order (fixed).</p>
+  </div>
+
+  <form class="grid" [formGroup]="form" (ngSubmit)="run()">
+    <div class="field">
+      <label for="it">Iterations</label>
+      <input id="it" type="number" min="1" formControlName="iterations" />
+      @if (form.controls.iterations.touched && form.controls.iterations.invalid) {
+        <div class="hint err">Iterations must be ≥ 1</div>
+      }
+    </div>
+
+    <div class="field">
+      <label for="hold">Hold first lock (ms)</label>
+      <input id="hold" type="number" min="0" formControlName="hold_ms" />
+      @if (form.controls.hold_ms.touched && form.controls.hold_ms.invalid) {
+        <div class="hint err">Hold must be ≥ 0</div>
+      }
+    </div>
+
+    <div class="field">
+      <label for="to">Timeout (ms)</label>
+      <input id="to" type="number" min="50" formControlName="timeout_ms" />
+      @if (form.controls.timeout_ms.touched && form.controls.timeout_ms.invalid) {
+        <div class="hint err">Timeout must be ≥ 50</div>
+      }
+    </div>
+
+    <div class="actions">
+      <button type="submit" [disabled]="isRunning()">Run</button>
+      <button type="button" class="ghost" (click)="clear()" [disabled]="isRunning()">Clear</button>
+
+      @if (isRunning()) {
+        <span class="running" aria-live="polite">Running…</span>
+      }
+    </div>
+  </form>
+
+  @if (error()) {
+    <div class="error" role="alert">{{ error() }}</div>
+  }
+
+  @if (result(); as r) {
+    <div class="out" aria-live="polite">
+      <div class="kpis" role="group" aria-label="Deadlock results">
+        <div class="kpi">
+          <div class="k">Buggy</div>
+          <div class="v">
+            <code>{{ r.buggy.timing_ms }}</code> ms
+            @if (buggyBadge(); as b) {
+              <span class="badge" [class.bad]="r.buggy.deadlocked" [class.ok]="!r.buggy.deadlocked">{{ b }}</span>
+            }
+          </div>
+        </div>
+
+        <div class="kpi">
+          <div class="k">Fixed</div>
+          <div class="v">
+            <code>{{ r.fixed.timing_ms }}</code> ms
+            @if (fixedBadge(); as b) {
+              <span class="badge" [class.bad]="r.fixed.deadlocked" [class.ok]="!r.fixed.deadlocked">{{ b }}</span>
+            }
+          </div>
+        </div>
+
+        <div class="kpi">
+          <div class="k">Params</div>
+          <div class="v small">
+            <div><span class="muted">iterations:</span> <code>{{ r.iterations }}</code></div>
+            <div><span class="muted">hold:</span> <code>{{ r.hold_ms }}</code> ms</div>
+            <div><span class="muted">timeout:</span> <code>{{ r.timeout_ms }}</code> ms</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  }
+</section>
+
+
+===== FILE: ./frontend/src/app/features/deadlock-demo/deadlock-demo.component.scss =====
+.card {
+  background: #fff;
+  border: 1px solid #e7e7e7;
+  border-radius: 12px;
+  padding: 14px;
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.04);
+}
+
+.head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+
+  h2 {
+    margin: 0;
+    font-size: 16px;
+  }
+
+  .sub {
+    margin: 0;
+    font-size: 13px;
+    color: #666;
+  }
+}
+
+.grid {
+  margin-top: 10px;
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 10px;
+  align-items: end;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+
+  label {
+    font-size: 12px;
+    color: #666;
+  }
+
+  input {
+    border: 1px solid #dcdcdc;
+    border-radius: 10px;
+    padding: 8px 10px;
+    font-size: 13px;
+    outline: none;
+    background: #fff;
+  }
+
+  input:focus {
+    border-color: #b7b7b7;
+  }
+}
+
+.actions {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+button {
+  border: 1px solid #d3d3d3;
+  background: #f8f8f8;
+  border-radius: 10px;
+  padding: 9px 12px;
+  font-size: 13px;
+  cursor: pointer;
+
+  &:hover {
+    background: #f0f0f0;
+  }
+
+  &:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+
+  &:focus-visible {
+    outline: 2px solid #333;
+    outline-offset: 2px;
+  }
+}
+
+button.ghost {
+  background: transparent;
+}
+
+.running {
+  font-size: 12px;
+  color: #555;
+}
+
+.hint {
+  font-size: 12px;
+  color: #777;
+}
+
+.hint.err {
+  color: #b00020;
+}
+
+.error {
+  margin-top: 10px;
+  border: 1px solid #f0b2b2;
+  background: #fff2f2;
+  border-radius: 10px;
+  padding: 10px;
+  font-size: 13px;
+}
+
+.out {
+  margin-top: 12px;
+}
+
+.kpis {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+
+.kpi {
+  border: 1px solid #ededed;
+  border-radius: 12px;
+  padding: 10px;
+
+  .k {
+    font-size: 12px;
+    color: #666;
+  }
+
+  .v {
+    margin-top: 4px;
+    font-size: 14px;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .v.small {
+    font-size: 12px;
+    font-weight: 500;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    align-items: flex-start;
+  }
+}
+
+.muted {
+  color: #777;
+  font-size: 12px;
+}
+
+.badge {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid #ddd;
+  background: #fafafa;
+}
+
+.badge.ok {
+  border-color: #b6e3c6;
+  background: #f0fff5;
+}
+
+.badge.bad {
+  border-color: #f0b2b2;
+  background: #fff2f2;
+}
+
+@media (max-width: 900px) {
+  .grid {
+    grid-template-columns: 1fr;
+  }
+
+  .kpis {
+    grid-template-columns: 1fr;
+  }
+}
+
+
+===== FILE: ./frontend/src/app/features/deadlock-demo/deadlock-demo.component.ts =====
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core';
+import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+
+import { ApiService } from '../../core/api.service';
+import type { DeadlockDemoRequest, DeadlockDemoResponse } from '../../core/api.types';
+import { httpErrorToText } from '../../shared/ui.helpers';
+
+@Component({
+  selector: 'app-deadlock-demo',
+  imports: [ReactiveFormsModule],
+  templateUrl: './deadlock-demo.component.html',
+  styleUrl: './deadlock-demo.component.scss',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+})
+export class DeadlockDemoComponent {
+  private readonly api = inject(ApiService);
+  private readonly destroyRef = inject(DestroyRef);
+
+  readonly form = new FormGroup({
+    iterations: new FormControl(1, { nonNullable: true, validators: [Validators.required, Validators.min(1)] }),
+    hold_ms: new FormControl(2, { nonNullable: true, validators: [Validators.required, Validators.min(0)] }),
+    timeout_ms: new FormControl(600, { nonNullable: true, validators: [Validators.required, Validators.min(50)] }),
+  });
+
+  readonly isRunning = signal(false);
+  readonly error = signal<string | null>(null);
+  readonly result = signal<DeadlockDemoResponse | null>(null);
+
+  readonly buggyDeadlocked = computed(() => this.result()?.buggy.deadlocked ?? null);
+  readonly fixedDeadlocked = computed(() => this.result()?.fixed.deadlocked ?? null);
+
+  readonly buggyBadge = computed(() => {
+    const v = this.buggyDeadlocked();
+    if (v === null) return null;
+    return v ? 'deadlocked' : 'no deadlock';
+  });
+
+  readonly fixedBadge = computed(() => {
+    const v = this.fixedDeadlocked();
+    if (v === null) return null;
+    return v ? 'deadlocked' : 'ok';
+  });
+
+  run(): void {
+    this.error.set(null);
+    this.result.set(null);
+
+    if (this.form.invalid) {
+      this.form.markAllAsTouched();
+      return;
     }
-    meta_path.write_text(json.dumps(meta_payload, indent=2), encoding="utf-8")
 
-    for i in range(1, req.files_count + 1):
-        file_path = dataset_dir / f"file_{i:03d}.log"
-        with file_path.open("w", encoding="utf-8") as f:
-            for _ in range(req.lines_per_file):
-                # Timestamp increments by 1..20 ms
-                base_time = base_time + timedelta(milliseconds=rng.randint(1, 20))
-
-                # Level distribution
-                if rng.random() < req.error_rate:
-                    level = "ERROR"
-                else:
-                    level = "WARN" if rng.random() < 0.10 else "INFO"
-
-                endpoint = rng.choice(endpoints)
-
-                # Latency: mixture with a tail
-                if rng.random() < 0.90:
-                    latency_ms = rng.randint(10, 200)
-                else:
-                    latency_ms = rng.randint(200, 1200)
-
-                user_id = rng.randint(1, req.users_count)
-
-                f.write(f"{_iso_ts(base_time)}|{level}|{endpoint}|{latency_ms}|{user_id}\n")
-
-    return DatasetCreateResponse(
-        dataset_id=dataset_id,
-        files_count=req.files_count,
-        lines_per_file=req.lines_per_file,
-        total_lines=total_lines,
-        path=f"data/{dataset_id}",
-    )
-
-
-===== FILE: ./backend/app/services/benchmark.py =====
-from __future__ import annotations
-
-import statistics
-from typing import Dict, List
-
-from backend.app.models.schemas import (
-    BarChartData,
-    BenchmarkMode,
-    BenchmarkRequest,
-    BenchmarkResponse,
-    BenchmarkStats,
-    LineChartData,
-)
-from backend.app.services.analyzer_mono import analyze_dataset_mono
-from backend.app.services.analyzer_multi import analyze_dataset_multi
-
-
-def _mean_std(times_ms: List[float]) -> tuple[float, float]:
-    if not times_ms:
-        return 0.0, 0.0
-    mean = float(statistics.mean(times_ms))
-    std = float(statistics.stdev(times_ms)) if len(times_ms) >= 2 else 0.0
-    return mean, std
-
-
-def _stats(times_ms: List[float]) -> BenchmarkStats:
-    mean, std = _mean_std(times_ms)
-    return BenchmarkStats(mean_ms=mean, std_ms=std, runs_ms=[float(x) for x in times_ms])
-
-
-def run_benchmark(req: BenchmarkRequest) -> BenchmarkResponse:
-    # Normalize thread counts
-    thread_counts = sorted({int(x) for x in req.thread_counts if int(x) >= 1})
-    if not thread_counts:
-        thread_counts = [1, 2, 4, 8]
-
-    mode: BenchmarkMode = req.mode
-
-    mono_stats: BenchmarkStats | None = None
-    multi_by_threads: Dict[int, BenchmarkStats] = {}
-    line = LineChartData(thread_counts=[], means_ms=[], stds_ms=[])
-    bar = BarChartData(labels=[], means_ms=[], stds_ms=[])
-
-    if mode in ("mono", "both"):
-        times: List[float] = []
-        for _ in range(req.runs):
-            t_ms, _report = analyze_dataset_mono(req.dataset_id)
-            times.append(float(t_ms))
-        mono_stats = _stats(times)
-
-    if mode in ("multi", "both"):
-        for tc in thread_counts:
-            times: List[float] = []
-            for _ in range(req.runs):
-                t_ms, _report = analyze_dataset_multi(req.dataset_id, tc)
-                times.append(float(t_ms))
-            multi_by_threads[tc] = _stats(times)
-
-        # Plot-ready line chart: scalability
-        for tc in thread_counts:
-            st = multi_by_threads[tc]
-            line.thread_counts.append(tc)
-            line.means_ms.append(st.mean_ms)
-            line.stds_ms.append(st.std_ms)
-
-    # Plot-ready bar chart:
-    # If both, compare mono vs multi at max(thread_counts)
-    if mode == "mono" and mono_stats:
-        bar.labels = ["mono"]
-        bar.means_ms = [mono_stats.mean_ms]
-        bar.stds_ms = [mono_stats.std_ms]
-    elif mode == "multi" and multi_by_threads:
-        best_tc = max(thread_counts)
-        st = multi_by_threads[best_tc]
-        bar.labels = [f"multi({best_tc})"]
-        bar.means_ms = [st.mean_ms]
-        bar.stds_ms = [st.std_ms]
-    elif mode == "both" and mono_stats and multi_by_threads:
-        best_tc = max(thread_counts)
-        st = multi_by_threads[best_tc]
-        bar.labels = ["mono", f"multi({best_tc})"]
-        bar.means_ms = [mono_stats.mean_ms, st.mean_ms]
-        bar.stds_ms = [mono_stats.std_ms, st.std_ms]
-
-    return BenchmarkResponse(
-        mode=mode,
-        mono=mono_stats,
-        multi_by_threads=multi_by_threads,
-        bar_chart=bar,
-        line_chart=line,
-    )
-
-
-===== FILE: ./backend/app/services/analyzer_process.py =====
-from __future__ import annotations
-
-import multiprocessing as mp
-from concurrent.futures import ProcessPoolExecutor, as_completed
-from pathlib import Path
-from typing import List, Tuple
-
-from backend.app.core.config import DATA_DIR
-from backend.app.models.schemas import AnalyzerReport
-from backend.app.services.analyzer_core import StatsAccumulator, parse_log_line
-from backend.app.utils.timing import Stopwatch
-
-
-def _dataset_path(dataset_id: str) -> Path:
-    p = DATA_DIR / dataset_id
-    if not p.exists() or not p.is_dir():
-        raise FileNotFoundError(f"Dataset not found: {p}")
-    return p
-
-
-def _analyze_one_file(fp_str: str) -> StatsAccumulator:
-    fp = Path(fp_str)
-    acc = StatsAccumulator()
-    with fp.open("r", encoding="utf-8") as f:
-        for line in f:
-            acc.add_record(parse_log_line(line))
-    return acc
-
-
-def analyze_dataset_process(dataset_id: str, process_count: int) -> Tuple[int, AnalyzerReport]:
-    """
-    Multi-process analysis (ProcessPool).
-    True parallelism for CPU-bound parsing (bypasses the GIL).
-    Returns: (timing_ms, report)
-    """
-    if process_count < 1:
-        raise ValueError("process_count must be >= 1")
-
-    ds_path = _dataset_path(dataset_id)
-    log_files: List[Path] = sorted(ds_path.glob("file_*.log"))
-    if not log_files:
-        raise FileNotFoundError(f"No log files found in dataset: {ds_path}")
-
-    sw = Stopwatch()
-    sw.start()
-
-    final_acc = StatsAccumulator()
-    workers = min(process_count, len(log_files))
-
-    ctx = mp.get_context("spawn")
-
-    with ProcessPoolExecutor(max_workers=workers, mp_context=ctx) as pool:
-        futures = [pool.submit(_analyze_one_file, str(fp)) for fp in log_files]
-        for fut in as_completed(futures):
-            part = fut.result()
-            final_acc.merge(part)
-
-    timing_ms = sw.stop().elapsed_ms
-    return timing_ms, final_acc.to_report()
-
-
-===== FILE: ./backend/app/services/__init__.py =====
-
-
-===== FILE: ./backend/app/services/job_manager.py =====
-from __future__ import annotations
-
-import json
-import multiprocessing as mp
-import threading
-import time
-import uuid
-from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from pathlib import Path
-from typing import Dict, Optional, Tuple
-
-from backend.app.core.config import DATA_DIR
-from backend.app.models.schemas import (
-    AnalyzerReport,
-    JobResultResponse,
-    JobState,
-    JobStatusResponse,
-    ResourceSample,
-)
-from backend.app.services.analyzer_core import StatsAccumulator, parse_log_line
-from backend.app.services.resource_monitor import ResourceMonitor
-
-
-def _now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-
-
-def _dataset_path(dataset_id: str) -> Path:
-    p = DATA_DIR / dataset_id
-    if not p.exists() or not p.is_dir():
-        raise FileNotFoundError(f"Dataset not found: {p}")
-    return p
-
-
-def _read_dataset_meta(ds_path: Path) -> dict:
-    meta_path = ds_path / "meta.json"
-    if not meta_path.exists():
-        return {}
-    try:
-        return json.loads(meta_path.read_text(encoding="utf-8"))
-    except Exception:
-        return {}
-
-
-def _estimate_total_lines_fallback(meta: dict, log_files: list[Path]) -> int:
-    """
-    Fallback estimate when meta.json doesn't provide total_lines.
-    Prefer generator metadata (files_count * lines_per_file) if present.
-    Otherwise use a rough file-size heuristic (overestimates a bit to avoid early 100%).
-    """
-    try:
-        files_count = int(meta.get("files_count", 0))
-        lpf = int(meta.get("lines_per_file", 0))
-        if files_count > 0 and lpf > 0:
-            return max(0, files_count * lpf)
-    except Exception:
-        pass
-
-    # heuristic: assume ~70 bytes/line and overestimate by +15%
-    try:
-        total_bytes = sum(fp.stat().st_size for fp in log_files)
-        if total_bytes <= 0:
-            return 0
-        est = int((total_bytes / 70.0) * 1.15)
-        return max(0, est)
-    except Exception:
-        return 0
-
-
-def _compute_update_every_lines(total_lines_estimate: int, *, target_updates: int = 300) -> int:
-    """
-    Choose a progress update granularity.
-    - target_updates ≈ how many progress "ticks" we want.
-    - clamp to avoid extremely frequent locking.
-    """
-    if total_lines_estimate <= 0:
-        return 1_000
-    target_updates = max(50, int(target_updates))
-    return max(250, int(total_lines_estimate // target_updates))
-
-
-@dataclass
-class _Job:
-    job_id: str
-    state: JobState = "queued"
-
-    # progress
-    progress_percent: float = 0.0
-    processed_lines: int = 0
-    total_lines_estimate: int = 0
-
-    processed_files: int = 0
-    total_files: int = 0
-
-    # timing/status
-    started_at: Optional[str] = None
-    _start_monotonic: Optional[float] = None
-    timing_ms: int = 0
-
-    # output
-    report: Optional[AnalyzerReport] = None
-    error_message: Optional[str] = None
-    resource_samples: list[ResourceSample] = field(default_factory=list)
-
-    # context
-    mode: str = "mono"
-    dataset_id: str = ""
-    thread_count: int = 1
-    process_count: int = 1
-
-
-_jobs: Dict[str, _Job] = {}
-_lock = threading.Lock()
-
-
-def _set_running(job: _Job) -> None:
-    job.state = "running"
-    job.started_at = _now_iso()
-    job._start_monotonic = time.monotonic()
-    job.progress_percent = 0.0
-
-
-def _set_done(job: _Job, timing_ms: int, report: AnalyzerReport) -> None:
-    job.state = "done"
-    job.timing_ms = timing_ms
-    job.report = report
-    job.progress_percent = 100.0
-
-
-def _set_error(job: _Job, msg: str) -> None:
-    job.state = "error"
-    job.error_message = msg
-    job.progress_percent = 0.0
-
-
-def _elapsed_ms(job: _Job) -> int:
-    if job._start_monotonic is None:
-        return 0
-    return int(round((time.monotonic() - job._start_monotonic) * 1000))
-
-
-def _progress_update_locked(job: _Job) -> None:
-    if job.total_lines_estimate > 0:
-        job.progress_percent = min(100.0, (job.processed_lines / job.total_lines_estimate) * 100.0)
-    else:
-        # If we truly have no estimate, still show some progress via files.
-        if job.total_files > 0:
-            job.progress_percent = min(99.0, (job.processed_files / job.total_files) * 100.0)
-        else:
-            job.progress_percent = 0.0
-
-
-def _analyze_one_file(fp: Path) -> Tuple[StatsAccumulator, int]:
-    acc = StatsAccumulator()
-    lines = 0
-    with fp.open("r", encoding="utf-8") as f:
-        for line in f:
-            acc.add_record(parse_log_line(line))
-            lines += 1
-    return acc, lines
-
-
-def _analyze_one_file_return_acc(fp_str: str) -> StatsAccumulator:
-    fp = Path(fp_str)
-    acc = StatsAccumulator()
-    with fp.open("r", encoding="utf-8") as f:
-        for line in f:
-            acc.add_record(parse_log_line(line))
-    return acc
-
-
-def _run_mono(job_id: str) -> None:
-    with _lock:
-        job = _jobs[job_id]
-
-    monitor = ResourceMonitor(interval_s=0.2)
-
-    success = False
-    timing_ms = 0
-    report: Optional[AnalyzerReport] = None
-    err_msg: Optional[str] = None
-
-    estimate_from_meta = False
-
-    try:
-        ds_path = _dataset_path(job.dataset_id)
-        meta = _read_dataset_meta(ds_path)
-
-        log_files = sorted(ds_path.glob("file_*.log"))
-        if not log_files:
-            raise FileNotFoundError(f"No log files found in dataset: {ds_path}")
-
-        total_files = len(log_files)
-
-        total_lines_meta = int(meta.get("total_lines", 0)) if meta else 0
-        if total_lines_meta > 0:
-            total_lines_est = total_lines_meta
-            estimate_from_meta = True
-        else:
-            total_lines_est = _estimate_total_lines_fallback(meta, log_files)
-
-        update_every_lines = _compute_update_every_lines(total_lines_est, target_updates=250)
-
-        with _lock:
-            _set_running(job)
-            job.total_files = total_files
-            job.total_lines_estimate = max(0, total_lines_est)
-            job.processed_files = 0
-            job.processed_lines = 0
-            _progress_update_locked(job)
-
-        monitor.start()
-        t0 = time.perf_counter()
-
-        final_acc = StatsAccumulator()
-        processed_lines_local = 0
-        processed_files_local = 0
-
-        for fp in log_files:
-            with fp.open("r", encoding="utf-8") as f:
-                for line in f:
-                    final_acc.add_record(parse_log_line(line))
-                    processed_lines_local += 1
-
-                    if processed_lines_local % update_every_lines == 0:
-                        with _lock:
-                            job.processed_lines = processed_lines_local
-                            _progress_update_locked(job)
-
-            processed_files_local += 1
-            with _lock:
-                job.processed_files = processed_files_local
-                job.processed_lines = processed_lines_local
-                _progress_update_locked(job)
-
-        timing_ms = int(round((time.perf_counter() - t0) * 1000))
-        report = final_acc.to_report()
-        success = True
-
-    except Exception as e:
-        err_msg = str(e)
-
-    finally:
-        samples = monitor.stop()
-        with _lock:
-            job.resource_samples = samples
-            if success and report is not None:
-                # If estimate wasn't from meta, set total to the real final lines for accurate UI totals.
-                if not estimate_from_meta:
-                    job.total_lines_estimate = job.processed_lines
-                else:
-                    # ensure 100% at end
-                    job.processed_lines = max(job.processed_lines, job.total_lines_estimate)
-
-                _progress_update_locked(job)
-                _set_done(job, timing_ms, report)
-            else:
-                _set_error(job, err_msg or "Unknown error")
-
-
-def _run_multi(job_id: str) -> None:
-    with _lock:
-        job = _jobs[job_id]
-
-    monitor = ResourceMonitor(interval_s=0.2)
-
-    success = False
-    timing_ms = 0
-    report: Optional[AnalyzerReport] = None
-    err_msg: Optional[str] = None
-
-    estimate_from_meta = False
-
-    try:
-        ds_path = _dataset_path(job.dataset_id)
-        meta = _read_dataset_meta(ds_path)
-
-        log_files = sorted(ds_path.glob("file_*.log"))
-        if not log_files:
-            raise FileNotFoundError(f"No log files found in dataset: {ds_path}")
-
-        total_files = len(log_files)
-
-        total_lines_meta = int(meta.get("total_lines", 0)) if meta else 0
-        if total_lines_meta > 0:
-            total_lines_est = total_lines_meta
-            estimate_from_meta = True
-        else:
-            total_lines_est = _estimate_total_lines_fallback(meta, log_files)
-
-        update_every_lines = _compute_update_every_lines(total_lines_est, target_updates=600)
-
-        workers = min(max(1, job.thread_count), total_files)
-
-        with _lock:
-            _set_running(job)
-            job.total_files = total_files
-            job.total_lines_estimate = max(0, total_lines_est)
-            job.processed_files = 0
-            job.processed_lines = 0
-            _progress_update_locked(job)
-
-        progress_lock = threading.Lock()
-        processed_lines_shared = 0
-
-        last_emit_monotonic = 0.0
-        emit_every_s = 0.12
-
-        def report_progress(n: int) -> None:
-            nonlocal processed_lines_shared, last_emit_monotonic
-            if n <= 0:
-                return
-
-            now = time.monotonic()
-            should_emit = False
-
-            with progress_lock:
-                processed_lines_shared += n
-                current = processed_lines_shared
-                if (now - last_emit_monotonic) >= emit_every_s:
-                    last_emit_monotonic = now
-                    should_emit = True
-
-            if should_emit:
-                with _lock:
-                    job.processed_lines = current
-                    _progress_update_locked(job)
-
-        def analyze_file_with_progress(fp: Path) -> StatsAccumulator:
-            acc = StatsAccumulator()
-            chunk = 0
-
-            with fp.open("r", encoding="utf-8") as f:
-                for line in f:
-                    acc.add_record(parse_log_line(line))
-                    chunk += 1
-                    if chunk >= update_every_lines:
-                        report_progress(chunk)
-                        chunk = 0
-
-            if chunk > 0:
-                report_progress(chunk)
-
-            return acc
-
-        monitor.start()
-        t0 = time.perf_counter()
-
-        final_acc = StatsAccumulator()
-        processed_files_local = 0
-
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            futures = [pool.submit(analyze_file_with_progress, fp) for fp in log_files]
-            for fut in as_completed(futures):
-                part = fut.result()
-                final_acc.merge(part)
-
-                processed_files_local += 1
-                with _lock:
-                    job.processed_files = processed_files_local
-                    _progress_update_locked(job)
-
-        with progress_lock:
-            final_lines = processed_lines_shared
-
-        with _lock:
-            job.processed_lines = final_lines
-            _progress_update_locked(job)
-
-        timing_ms = int(round((time.perf_counter() - t0) * 1000))
-        report = final_acc.to_report()
-        success = True
-
-    except Exception as e:
-        err_msg = str(e)
-
-    finally:
-        samples = monitor.stop()
-        with _lock:
-            job.resource_samples = samples
-            if success and report is not None:
-                if not estimate_from_meta:
-                    job.total_lines_estimate = job.processed_lines
-                else:
-                    job.processed_lines = max(job.processed_lines, job.total_lines_estimate)
-
-                _progress_update_locked(job)
-                _set_done(job, timing_ms, report)
-            else:
-                _set_error(job, err_msg or "Unknown error")
-
-
-def _run_process(job_id: str) -> None:
-    with _lock:
-        job = _jobs[job_id]
-
-    # include_children=True is the key for meaningful CPU/RAM charts in process mode
-    monitor = ResourceMonitor(interval_s=0.2, include_children=True)
-
-    success = False
-    timing_ms = 0
-    report: Optional[AnalyzerReport] = None
-    err_msg: Optional[str] = None
-
-    estimate_from_meta = False
-
-    try:
-        ds_path = _dataset_path(job.dataset_id)
-        meta = _read_dataset_meta(ds_path)
-
-        log_files = sorted(ds_path.glob("file_*.log"))
-        if not log_files:
-            raise FileNotFoundError(f"No log files found in dataset: {ds_path}")
-
-        total_files = len(log_files)
-
-        total_lines_meta = int(meta.get("total_lines", 0)) if meta else 0
-        if total_lines_meta > 0:
-            total_lines_est = total_lines_meta
-            estimate_from_meta = True
-        else:
-            total_lines_est = _estimate_total_lines_fallback(meta, log_files)
-
-        # For process mode, we usually update by completed files (cheap + stable).
-        # Use lines_per_file if present to estimate processed_lines smoothly.
-        lines_per_file_meta = 0
-        try:
-            lines_per_file_meta = int(meta.get("lines_per_file", 0)) if meta else 0
-        except Exception:
-            lines_per_file_meta = 0
-
-        avg_lines_per_file = 0
-        if total_files > 0 and total_lines_est > 0:
-            avg_lines_per_file = max(1, int(total_lines_est // total_files))
-
-        lines_per_file_est = lines_per_file_meta if lines_per_file_meta > 0 else avg_lines_per_file
-
-        workers = min(max(1, job.process_count), total_files)
-
-        with _lock:
-            _set_running(job)
-            job.total_files = total_files
-            job.total_lines_estimate = max(0, total_lines_est)
-            job.processed_files = 0
-            job.processed_lines = 0
-            _progress_update_locked(job)
-
-        monitor.start()
-        t0 = time.perf_counter()
-
-        final_acc = StatsAccumulator()
-        processed_files_local = 0
-
-        ctx = mp.get_context("spawn")
-
-        with ProcessPoolExecutor(max_workers=workers, mp_context=ctx) as pool:
-            futures = [pool.submit(_analyze_one_file_return_acc, str(fp)) for fp in log_files]
-
-            for fut in as_completed(futures):
-                part = fut.result()
-                final_acc.merge(part)
-
-                processed_files_local += 1
-
-                # Estimate processed_lines in a stable, monotonic way.
-                # (We can't cheaply stream per-line progress across processes.)
-                est_lines = 0
-                if job.total_lines_estimate > 0 and lines_per_file_est > 0:
-                    est_lines = min(job.total_lines_estimate, processed_files_local * lines_per_file_est)
-
-                with _lock:
-                    job.processed_files = processed_files_local
-                    if est_lines > 0:
-                        job.processed_lines = est_lines
-                    _progress_update_locked(job)
-
-        timing_ms = int(round((time.perf_counter() - t0) * 1000))
-        report = final_acc.to_report()
-        success = True
-
-    except Exception as e:
-        err_msg = str(e)
-
-    finally:
-        samples = monitor.stop()
-        with _lock:
-            job.resource_samples = samples
-            if success and report is not None:
-                # lock totals to real values if meta wasn't reliable
-                if not estimate_from_meta:
-                    job.total_lines_estimate = report.total_lines
-                job.processed_lines = max(job.processed_lines, job.total_lines_estimate)
-                _progress_update_locked(job)
-                _set_done(job, timing_ms, report)
-            else:
-                _set_error(job, err_msg or "Unknown error")
-
-
-def start_mono_job(dataset_id: str) -> str:
-    job_id = f"job_{uuid.uuid4().hex[:12]}"
-    job = _Job(job_id=job_id, mode="mono", dataset_id=dataset_id, thread_count=1, process_count=1)
-    with _lock:
-        _jobs[job_id] = job
-    threading.Thread(target=_run_mono, args=(job_id,), daemon=True).start()
-    return job_id
-
-
-def start_multi_job(dataset_id: str, thread_count: int) -> str:
-    if thread_count < 1:
-        raise ValueError("thread_count must be >= 1")
-    job_id = f"job_{uuid.uuid4().hex[:12]}"
-    job = _Job(job_id=job_id, mode="multi", dataset_id=dataset_id, thread_count=thread_count, process_count=1)
-    with _lock:
-        _jobs[job_id] = job
-    threading.Thread(target=_run_multi, args=(job_id,), daemon=True).start()
-    return job_id
-
-
-def start_process_job(dataset_id: str, process_count: int) -> str:
-    if process_count < 1:
-        raise ValueError("process_count must be >= 1")
-    job_id = f"job_{uuid.uuid4().hex[:12]}"
-    job = _Job(job_id=job_id, mode="process", dataset_id=dataset_id, thread_count=1, process_count=process_count)
-    with _lock:
-        _jobs[job_id] = job
-    threading.Thread(target=_run_process, args=(job_id,), daemon=True).start()
-    return job_id
-
-
-def get_status(job_id: str) -> JobStatusResponse:
-    with _lock:
-        job = _jobs.get(job_id)
-        if job is None:
-            raise KeyError(f"Job not found: {job_id}")
-
-        elapsed = job.timing_ms if job.state == "done" else _elapsed_ms(job)
-
-        return JobStatusResponse(
-            state=job.state,
-            progress_percent=job.progress_percent,
-            processed_lines=job.processed_lines,
-            total_lines=job.total_lines_estimate,
-            processed_files=job.processed_files,
-            total_files=job.total_files,
-            started_at=job.started_at,
-            elapsed_ms=elapsed,
-            error_message=job.error_message,
-        )
-
-
-def get_result(job_id: str) -> JobResultResponse:
-    with _lock:
-        job = _jobs.get(job_id)
-        if job is None:
-            raise KeyError(f"Job not found: {job_id}")
-        if job.state != "done" or job.report is None:
-            raise RuntimeError(f"Job not done: {job_id}")
-
-        return JobResultResponse(
-            timing_ms=job.timing_ms,
-            resource_samples=job.resource_samples,
-            report=job.report,
-        )
-
-
-===== FILE: ./backend/app/services/resource_monitor.py =====
-from __future__ import annotations
-
-import os
-import threading
-import time
-from typing import List, Optional
-
-import psutil
-
-from backend.app.models.schemas import ResourceSample
-
-
-class ResourceMonitor:
-    """
-    Samples CPU% and RSS memory over time.
-
-    - If include_children=False: samples only this process.
-    - If include_children=True: aggregates this process + all child processes.
-      (Useful for ProcessPool demos: otherwise CPU chart looks "too low".)
-    """
-
-    def __init__(self, interval_s: float = 0.2, *, include_children: bool = False) -> None:
-        if interval_s <= 0:
-            raise ValueError("interval_s must be > 0")
-        self._interval_s = interval_s
-        self._include_children = include_children
-        self._stop = threading.Event()
-        self._thread: Optional[threading.Thread] = None
-        self._samples: List[ResourceSample] = []
-        self._t0: Optional[float] = None
-        self._proc = psutil.Process(os.getpid())
-
-    def start(self) -> None:
-        if self._thread is not None:
-            return
-        self._t0 = time.monotonic()
-
-        # Prime cpu_percent (first call is meaningless)
-        self._proc.cpu_percent(interval=None)
-
-        if self._include_children:
-            for ch in self._proc.children(recursive=True):
-                try:
-                    ch.cpu_percent(interval=None)
-                except psutil.NoSuchProcess:
-                    continue
-
-        self._thread = threading.Thread(target=self._run, daemon=True)
-        self._thread.start()
-
-    def stop(self) -> List[ResourceSample]:
-        self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=2.0)
-        return list(self._samples)
-
-    def _run(self) -> None:
-        while not self._stop.is_set():
-            time.sleep(self._interval_s)
-
-            if self._t0 is None:
-                continue
-
-            t_ms = int(round((time.monotonic() - self._t0) * 1000))
-
-            cpu = 0.0
-            rss_bytes = 0
-
-            try:
-                cpu += float(self._proc.cpu_percent(interval=None))
-                rss_bytes += int(self._proc.memory_info().rss)
-            except psutil.NoSuchProcess:
-                cpu = 0.0
-                rss_bytes = 0
-
-            if self._include_children:
-                for ch in self._proc.children(recursive=True):
-                    try:
-                        cpu += float(ch.cpu_percent(interval=None))
-                        rss_bytes += int(ch.memory_info().rss)
-                    except psutil.NoSuchProcess:
-                        continue
-
-            rss_mb = float(rss_bytes) / (1024 * 1024)
-
-            self._samples.append(
-                ResourceSample(
-                    t_ms=t_ms,
-                    cpu_percent=cpu,
-                    rss_mb=rss_mb,
-                )
-            )
-
-
-===== FILE: ./backend/app/services/analyzer_core.py =====
-from __future__ import annotations
-
-import math
-from collections import Counter
-from dataclasses import dataclass, field
-from typing import Dict, Iterable, Tuple
-
-from backend.app.models.schemas import AnalyzerReport, NamedCount
-
-
-@dataclass(frozen=True)
-class LogRecord:
-    timestamp_iso: str
-    level: str
-    endpoint: str
-    latency_ms: int
-    user_id: int
-
-
-def parse_log_line(line: str) -> LogRecord:
-    """
-    Parse one log line with format:
-      timestamp_iso|level|endpoint|latency_ms|user_id
-    Raises ValueError if the line is invalid.
-    """
-    raw = line.strip()
-    if not raw:
-        raise ValueError("Empty log line")
-
-    parts = raw.split("|")
-    if len(parts) != 5:
-        raise ValueError(f"Invalid field count: expected 5, got {len(parts)}")
-
-    ts, level, endpoint, latency_s, user_s = parts
-
-    level = level.strip()
-    if level not in {"INFO", "WARN", "ERROR"}:
-        raise ValueError(f"Invalid level: {level!r}")
-
-    endpoint = endpoint.strip()
-    if not endpoint:
-        raise ValueError("Empty endpoint")
-
-    try:
-        latency_ms = int(latency_s)
-    except ValueError as e:
-        raise ValueError(f"Invalid latency_ms: {latency_s!r}") from e
-    if latency_ms < 0:
-        raise ValueError(f"Negative latency_ms: {latency_ms}")
-
-    try:
-        user_id = int(user_s)
-    except ValueError as e:
-        raise ValueError(f"Invalid user_id: {user_s!r}") from e
-    if user_id < 1:
-        raise ValueError(f"Invalid user_id (<1): {user_id}")
-
-    return LogRecord(
-        timestamp_iso=ts,
-        level=level,
-        endpoint=endpoint,
-        latency_ms=latency_ms,
-        user_id=user_id,
-    )
-
-
-def _p95_from_hist(latency_hist: Dict[int, int], total_latency_count: int) -> float:
-    """
-    Compute p95 using a discrete histogram of integer latencies.
-    Rank-based definition: smallest value v such that CDF(v) >= ceil(0.95 * N).
-    """
-    if total_latency_count <= 0:
-        return 0.0
-
-    target_rank = int(math.ceil(0.95 * total_latency_count))
-    cumulative = 0
-    for latency in sorted(latency_hist.keys()):
-        cumulative += latency_hist[latency]
-        if cumulative >= target_rank:
-            return float(latency)
-
-    # Fallback (shouldn't happen if hist/count consistent)
-    return float(max(latency_hist.keys())) if latency_hist else 0.0
-
-
-@dataclass
-class StatsAccumulator:
-    total_lines: int = 0
-    total_errors: int = 0
-
-    endpoint_counts: Counter[str] = field(default_factory=Counter)
-    user_counts: Counter[int] = field(default_factory=Counter)
-
-    latency_count: int = 0
-    latency_sum: int = 0
-    latency_min: int = 0
-    latency_hist: Dict[int, int] = field(default_factory=dict)
-
-    def add_record(self, rec: LogRecord) -> None:
-        self.total_lines += 1
-
-        if rec.level == "ERROR":
-            self.total_errors += 1
-
-        self.endpoint_counts[rec.endpoint] += 1
-        self.user_counts[rec.user_id] += 1
-
-        self.latency_count += 1
-        self.latency_sum += rec.latency_ms
-
-        if self.latency_count == 1:
-            self.latency_min = rec.latency_ms
-        else:
-            self.latency_min = min(self.latency_min, rec.latency_ms)
-
-        self.latency_hist[rec.latency_ms] = self.latency_hist.get(rec.latency_ms, 0) + 1
-
-    def merge(self, other: StatsAccumulator) -> None:
-        """
-        Merge 'other' into self (used for multi-thread local-stats + final merge).
-        """
-        self.total_lines += other.total_lines
-        self.total_errors += other.total_errors
-
-        self.endpoint_counts.update(other.endpoint_counts)
-        self.user_counts.update(other.user_counts)
-
-        if other.latency_count > 0:
-            if self.latency_count == 0:
-                self.latency_min = other.latency_min
-            else:
-                self.latency_min = min(self.latency_min, other.latency_min)
-
-        self.latency_count += other.latency_count
-        self.latency_sum += other.latency_sum
-
-        for latency, cnt in other.latency_hist.items():
-            self.latency_hist[latency] = self.latency_hist.get(latency, 0) + cnt
-
-    def to_report(self) -> AnalyzerReport:
-        if self.total_lines <= 0:
-            return AnalyzerReport(
-                total_lines=0,
-                total_errors=0,
-                error_rate=0.0,
-                top_5_endpoints_by_count=[],
-                top_5_users_by_count=[],
-                latency_min_ms=0,
-                latency_avg_ms=0.0,
-                latency_p95_ms=0.0,
-            )
-
-        error_rate = self.total_errors / self.total_lines
-
-        top_endpoints = [
-            NamedCount(name=name, count=count)
-            for name, count in self.endpoint_counts.most_common(5)
-        ]
-
-        top_users = [
-            NamedCount(name=str(uid), count=count)
-            for uid, count in self.user_counts.most_common(5)
-        ]
-
-        latency_avg = (self.latency_sum / self.latency_count) if self.latency_count > 0 else 0.0
-        latency_p95 = _p95_from_hist(self.latency_hist, self.latency_count)
-
-        return AnalyzerReport(
-            total_lines=self.total_lines,
-            total_errors=self.total_errors,
-            error_rate=float(error_rate),
-            top_5_endpoints_by_count=top_endpoints,
-            top_5_users_by_count=top_users,
-            latency_min_ms=int(self.latency_min) if self.latency_count > 0 else 0,
-            latency_avg_ms=float(latency_avg),
-            latency_p95_ms=float(latency_p95),
-        )
-
-
-def analyze_lines(lines: Iterable[str]) -> StatsAccumulator:
-    """
-    Convenience helper: analyze an iterable of lines into a StatsAccumulator.
-    """
-    acc = StatsAccumulator()
-    for line in lines:
-        acc.add_record(parse_log_line(line))
-    return acc
-
-
-===== FILE: ./backend/app/services/analyzer_mono.py =====
-from __future__ import annotations
-
-from pathlib import Path
-from typing import Tuple
-
-from backend.app.core.config import DATA_DIR
-from backend.app.models.schemas import AnalyzerReport
-from backend.app.services.analyzer_core import StatsAccumulator, parse_log_line
-from backend.app.utils.timing import Stopwatch
-
-
-def _dataset_path(dataset_id: str) -> Path:
-    p = DATA_DIR / dataset_id
-    if not p.exists() or not p.is_dir():
-        raise FileNotFoundError(f"Dataset not found: {p}")
-    return p
-
-
-def analyze_dataset_mono(dataset_id: str) -> Tuple[int, AnalyzerReport]:
-    """
-    Sequential (mono-thread) analysis.
-    Returns: (timing_ms, report)
-    """
-    ds_path = _dataset_path(dataset_id)
-
-    sw = Stopwatch()
-    sw.start()
-
-    acc = StatsAccumulator()
-
-    log_files = sorted(ds_path.glob("file_*.log"))
-    if not log_files:
-        raise FileNotFoundError(f"No log files found in dataset: {ds_path}")
-
-    for fp in log_files:
-        with fp.open("r", encoding="utf-8") as f:
-            for line in f:
-                acc.add_record(parse_log_line(line))
-
-    timing_ms = sw.stop().elapsed_ms
-    return timing_ms, acc.to_report()
-
-
-===== FILE: ./backend/app/services/analyzer_multi.py =====
-from __future__ import annotations
-
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from pathlib import Path
-from typing import List, Tuple
-
-from backend.app.core.config import DATA_DIR
-from backend.app.models.schemas import AnalyzerReport
-from backend.app.services.analyzer_core import StatsAccumulator, parse_log_line
-from backend.app.utils.timing import Stopwatch
-
-
-def _dataset_path(dataset_id: str) -> Path:
-    p = DATA_DIR / dataset_id
-    if not p.exists() or not p.is_dir():
-        raise FileNotFoundError(f"Dataset not found: {p}")
-    return p
-
-
-def _analyze_one_file(fp: Path) -> StatsAccumulator:
-    acc = StatsAccumulator()
-    with fp.open("r", encoding="utf-8") as f:
-        for line in f:
-            acc.add_record(parse_log_line(line))
-    return acc
-
-
-def analyze_dataset_multi(dataset_id: str, thread_count: int) -> Tuple[int, AnalyzerReport]:
-    """
-    Multi-thread analysis (thread pool).
-    Strategy:
-      - each thread processes whole files into a LOCAL StatsAccumulator
-      - main thread merges all accumulators (no shared-state locks needed)
-    Returns: (timing_ms, report)
-    """
-    if thread_count < 1:
-        raise ValueError("thread_count must be >= 1")
-
-    ds_path = _dataset_path(dataset_id)
-    log_files: List[Path] = sorted(ds_path.glob("file_*.log"))
-    if not log_files:
-        raise FileNotFoundError(f"No log files found in dataset: {ds_path}")
-
-    sw = Stopwatch()
-    sw.start()
-
-    final_acc = StatsAccumulator()
-
-    # Use at most number of files to avoid useless extra threads
-    workers = min(thread_count, len(log_files))
-
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = [pool.submit(_analyze_one_file, fp) for fp in log_files]
-        for fut in as_completed(futures):
-            part = fut.result()
-            final_acc.merge(part)
-
-    timing_ms = sw.stop().elapsed_ms
-    return timing_ms, final_acc.to_report()
+    const v = this.form.getRawValue();
+
+    const req: DeadlockDemoRequest = {
+      iterations: v.iterations,
+      hold_ms: v.hold_ms,
+      timeout_ms: v.timeout_ms,
+    };
+
+    this.isRunning.set(true);
+
+    this.api
+      .runDeadlockDemo(req)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (res) => {
+          this.result.set(res);
+          this.isRunning.set(false);
+        },
+        error: (err: unknown) => {
+          this.error.set(httpErrorToText(err));
+          this.isRunning.set(false);
+        },
+      });
+  }
+
+  clear(): void {
+    this.error.set(null);
+    this.result.set(null);
+  }
+}
 
 

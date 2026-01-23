@@ -1,0 +1,94 @@
+<section class="card">
+  <div class="head">
+    <h2>I/O-bound demo</h2>
+    <p class="sub">
+      Simulated I/O work (sleep + small write). Threads should improve total time & throughput even in Python.
+    </p>
+  </div>
+
+  <form class="grid" [formGroup]="form" (ngSubmit)="run()">
+    <div class="field">
+      <label for="tasks">Tasks</label>
+      <input id="tasks" type="number" min="1" formControlName="tasks" />
+      @if (form.controls.tasks.touched && form.controls.tasks.invalid) {
+        <div class="hint err">Tasks must be ≥ 1</div>
+      }
+    </div>
+
+    <div class="field">
+      <label for="delay">I/O delay (ms)</label>
+      <input id="delay" type="number" min="0" formControlName="io_delay_ms" />
+      @if (form.controls.io_delay_ms.touched && form.controls.io_delay_ms.invalid) {
+        <div class="hint err">Delay must be ≥ 0</div>
+      }
+    </div>
+
+    <div class="field">
+      <label for="payload">Payload per task (KB)</label>
+      <input id="payload" type="number" min="0" formControlName="payload_kb" />
+      @if (form.controls.payload_kb.touched && form.controls.payload_kb.invalid) {
+        <div class="hint err">Payload must be ≥ 0</div>
+      }
+    </div>
+
+    <div class="field">
+      <label for="tc">Threads</label>
+      <input id="tc" type="number" min="1" formControlName="thread_count" />
+      @if (form.controls.thread_count.touched && form.controls.thread_count.invalid) {
+        <div class="hint err">Threads must be ≥ 1</div>
+      }
+    </div>
+
+    <div class="actions">
+      <button type="submit" [disabled]="isRunning()">Run (mono ➜ threads)</button>
+      <button type="button" class="ghost" (click)="clear()" [disabled]="isRunning()">Clear</button>
+
+      @if (isRunning()) {
+        <span class="running" aria-live="polite">Running…</span>
+      }
+    </div>
+  </form>
+
+  @if (error()) {
+    <div class="error" role="alert">{{ error() }}</div>
+  }
+
+  @if (mono() || threads()) {
+    <div class="out" aria-live="polite">
+      <div class="kpis" role="group" aria-label="I/O demo results">
+        <div class="kpi">
+          <div class="k">Mono</div>
+          <div class="v">
+            @if (mono(); as r) {
+              <div><code>{{ r.timing_ms }}</code> ms</div>
+              <div class="muted">throughput: <code>{{ r.throughput_tasks_per_s.toFixed(2) }}</code> tasks/s</div>
+            } @else {
+              <div class="muted">—</div>
+            }
+          </div>
+        </div>
+
+        <div class="kpi">
+          <div class="k">Threads</div>
+          <div class="v">
+            @if (threads(); as r) {
+              <div><code>{{ r.timing_ms }}</code> ms</div>
+              <div class="muted">threads: <code>{{ r.thread_count }}</code></div>
+              <div class="muted">throughput: <code>{{ r.throughput_tasks_per_s.toFixed(2) }}</code> tasks/s</div>
+            } @else {
+              <div class="muted">—</div>
+            }
+          </div>
+        </div>
+
+        <div class="kpi">
+          <div class="k">Gain</div>
+          <div class="v">
+            <div>speedup: <code>{{ formatX(speedup()) }}</code></div>
+            <div class="muted">throughput: <code>{{ formatX(throughputGain()) }}</code></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  }
+</section>

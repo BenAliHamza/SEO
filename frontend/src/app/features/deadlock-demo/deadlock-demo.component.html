@@ -1,0 +1,80 @@
+<section class="card">
+  <div class="head">
+    <h2>Deadlock demo</h2>
+    <p class="sub">Two locks, opposite acquisition order (buggy) vs consistent order (fixed).</p>
+  </div>
+
+  <form class="grid" [formGroup]="form" (ngSubmit)="run()">
+    <div class="field">
+      <label for="it">Iterations</label>
+      <input id="it" type="number" min="1" formControlName="iterations" />
+      @if (form.controls.iterations.touched && form.controls.iterations.invalid) {
+        <div class="hint err">Iterations must be ≥ 1</div>
+      }
+    </div>
+
+    <div class="field">
+      <label for="hold">Hold first lock (ms)</label>
+      <input id="hold" type="number" min="0" formControlName="hold_ms" />
+      @if (form.controls.hold_ms.touched && form.controls.hold_ms.invalid) {
+        <div class="hint err">Hold must be ≥ 0</div>
+      }
+    </div>
+
+    <div class="field">
+      <label for="to">Timeout (ms)</label>
+      <input id="to" type="number" min="50" formControlName="timeout_ms" />
+      @if (form.controls.timeout_ms.touched && form.controls.timeout_ms.invalid) {
+        <div class="hint err">Timeout must be ≥ 50</div>
+      }
+    </div>
+
+    <div class="actions">
+      <button type="submit" [disabled]="isRunning()">Run</button>
+      <button type="button" class="ghost" (click)="clear()" [disabled]="isRunning()">Clear</button>
+
+      @if (isRunning()) {
+        <span class="running" aria-live="polite">Running…</span>
+      }
+    </div>
+  </form>
+
+  @if (error()) {
+    <div class="error" role="alert">{{ error() }}</div>
+  }
+
+  @if (result(); as r) {
+    <div class="out" aria-live="polite">
+      <div class="kpis" role="group" aria-label="Deadlock results">
+        <div class="kpi">
+          <div class="k">Buggy</div>
+          <div class="v">
+            <code>{{ r.buggy.timing_ms }}</code> ms
+            @if (buggyBadge(); as b) {
+              <span class="badge" [class.bad]="r.buggy.deadlocked" [class.ok]="!r.buggy.deadlocked">{{ b }}</span>
+            }
+          </div>
+        </div>
+
+        <div class="kpi">
+          <div class="k">Fixed</div>
+          <div class="v">
+            <code>{{ r.fixed.timing_ms }}</code> ms
+            @if (fixedBadge(); as b) {
+              <span class="badge" [class.bad]="r.fixed.deadlocked" [class.ok]="!r.fixed.deadlocked">{{ b }}</span>
+            }
+          </div>
+        </div>
+
+        <div class="kpi">
+          <div class="k">Params</div>
+          <div class="v small">
+            <div><span class="muted">iterations:</span> <code>{{ r.iterations }}</code></div>
+            <div><span class="muted">hold:</span> <code>{{ r.hold_ms }}</code> ms</div>
+            <div><span class="muted">timeout:</span> <code>{{ r.timeout_ms }}</code> ms</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  }
+</section>

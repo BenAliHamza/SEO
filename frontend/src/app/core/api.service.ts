@@ -12,9 +12,16 @@ import {
   BenchmarkResponse,
   DatasetCreateRequest,
   DatasetCreateResponse,
+  DeadlockDemoRequest,
+  DeadlockDemoResponse,
+  IOTaskMonoRequest,
+  IOTaskResponse,
+  IOTaskThreadsRequest,
   JobResultResponse,
   JobStartResponse,
   JobStatusResponse,
+  OverheadDemoRequest,
+  OverheadDemoResponse,
   RaceDemoRequest,
   RaceDemoResponse,
 } from './api.types';
@@ -55,5 +62,21 @@ export class ApiService {
 
   runRaceDemo(req: RaceDemoRequest): Observable<RaceDemoResponse> {
     return this.http.post<RaceDemoResponse>(`${this.baseUrl}/api/race-demo`, req);
+  }
+
+  runDeadlockDemo(req: DeadlockDemoRequest): Observable<DeadlockDemoResponse> {
+    return this.http.post<DeadlockDemoResponse>(`${this.baseUrl}/api/deadlock-demo`, req);
+  }
+
+  runIOMono(req: IOTaskMonoRequest): Observable<IOTaskResponse> {
+    return this.http.post<IOTaskResponse>(`${this.baseUrl}/api/io/mono`, req);
+  }
+
+  runIOThreads(req: IOTaskThreadsRequest): Observable<IOTaskResponse> {
+    return this.http.post<IOTaskResponse>(`${this.baseUrl}/api/io/threads`, req);
+  }
+
+  runOverheadDemo(req: OverheadDemoRequest): Observable<OverheadDemoResponse> {
+    return this.http.post<OverheadDemoResponse>(`${this.baseUrl}/api/overhead-demo`, req);
   }
 }

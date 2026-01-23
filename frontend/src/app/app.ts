@@ -6,11 +6,23 @@ import { RunConfig, RunConfigComponent } from './features/run-config/run-config.
 import { AnalysisPanelComponent } from './features/analysis/analysis-panel.component';
 import { BenchmarkComponent } from './features/benchmark/benchmark.component';
 import { RaceDemoComponent } from './features/race-demo/race-demo.component';
+import { DeadlockDemoComponent } from './features/deadlock-demo/deadlock-demo.component';
+import { IODemoComponent } from './features/io-demo/io-demo.component';
+import { OverheadDemoComponent } from './features/overhead-demo/overhead-demo.component';
 
 @Component({
   selector: 'app-root',
   standalone: true,
-  imports: [DatasetGeneratorComponent, RunConfigComponent, AnalysisPanelComponent, BenchmarkComponent, RaceDemoComponent],
+  imports: [
+    DatasetGeneratorComponent,
+    RunConfigComponent,
+    AnalysisPanelComponent,
+    BenchmarkComponent,
+    RaceDemoComponent,
+    DeadlockDemoComponent,
+    IODemoComponent,
+    OverheadDemoComponent,
+  ],
   templateUrl: './app.html',
   styleUrl: './app.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

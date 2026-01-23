@@ -175,3 +175,69 @@ class RaceDemoResponse(BaseModel):
     expected: int
     buggy: RaceDemoCaseResult
     fixed: RaceDemoCaseResult
+
+
+# -----------------------------
+# Deadlock demo (buggy vs fixed)
+# -----------------------------
+class DeadlockDemoRequest(BaseModel):
+    iterations: int = Field(default=1, ge=1)
+    hold_ms: int = Field(default=2, ge=0, description="Sleep while holding first lock (ms)")
+    timeout_ms: int = Field(default=600, ge=50, description="Max wait before declaring deadlock (ms)")
+
+
+class DeadlockDemoCaseResult(BaseModel):
+    deadlocked: bool
+    timing_ms: int = Field(..., ge=0)
+
+
+class DeadlockDemoResponse(BaseModel):
+    iterations: int
+    hold_ms: int
+    timeout_ms: int
+    buggy: DeadlockDemoCaseResult
+    fixed: DeadlockDemoCaseResult
+
+
+# -----------------------------
+# I/O-bound task (mono vs threads)
+# -----------------------------
+class IOTaskMonoRequest(BaseModel):
+    tasks: int = Field(..., ge=1)
+    io_delay_ms: int = Field(default=5, ge=0)
+    payload_kb: int = Field(default=4, ge=0, description="Bytes written per task (KB)")
+
+
+class IOTaskThreadsRequest(IOTaskMonoRequest):
+    thread_count: int = Field(..., ge=1)
+
+
+class IOTaskResponse(BaseModel):
+    tasks: int = Field(..., ge=1)
+    thread_count: int = Field(..., ge=1)
+    timing_ms: int = Field(..., ge=0)
+    throughput_tasks_per_s: float = Field(..., ge=0.0)
+
+
+# -----------------------------
+# Overhead demo (explicit)
+# -----------------------------
+class OverheadDemoRequest(BaseModel):
+    tasks: int = Field(default=2000, ge=1)
+    work_iterations: int = Field(default=0, ge=0, description="CPU work per task (0 = tiny task)")
+    runs: int = Field(default=10, ge=1)
+
+    thread_counts: List[int] = Field(default_factory=lambda: [1, 2, 4, 8])
+    process_counts: List[int] = Field(default_factory=lambda: [1, 2, 4, 8])
+
+
+class OverheadDemoResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    tasks: int
+    work_iterations: int
+    runs: int
+
+    mono: BenchmarkStats
+    threads_by_workers: Dict[int, BenchmarkStats] = Field(default_factory=dict)
+    process_by_workers: Dict[int, BenchmarkStats] = Field(default_factory=dict)
