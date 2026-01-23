@@ -1,6 +1,6 @@
 #!/bin/bash
 
-DIR="./frontend/src/app/features/deadlock-demo"
+DIR="./frontend/src/app"
 OUT="./all-files-content.txt"
 
 > "$OUT"
@@ -20,6 +20,7 @@ find "$DIR" -type d \( \
     -name "*.pyc" -o \
     -name "*.pyo" -o \
     -name "*.pyd" -o \
+    -name "*.scss" -o \
     -name ".DS_Store" \
   \) -prune -o \
   -type f -print0 \
